@@ -121,7 +121,7 @@ describe("file metadata worker", () => {
       "braceone.js",
       "file1.js",
       "file12.js",
-      ".dev/kept.js",
+      ".hidden/kept.js",
       "bracetwo.js",
       "nested/UPPER.LOG",
       "bracket[.js",
