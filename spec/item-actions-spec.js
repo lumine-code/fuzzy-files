@@ -1,3 +1,5 @@
+const { CompositeDisposable } = require("lumine");
+
 describe("fuzzy-files item actions", () => {
   let main;
 
@@ -152,25 +154,82 @@ describe("fuzzy-files item actions", () => {
     expect(lumine.notifications.addSuccess).toHaveBeenCalled();
   });
 
-  it("requests native-clip before the first file clipboard action", async () => {
+  describe("file clipboard actions", () => {
+    let leases;
     const item = {
       aPath: __filename,
       pPath: __dirname,
       fPath: "item-actions-spec.js",
       distance: 1,
     };
-    const nativeClip = { cutPaths: jasmine.createSpy("cutPaths").and.resolveTo(true) };
-    let delivery;
-    const request = spyOn(lumine.packages, "requestService").and.callFake(async () => {
-      delivery = main.consumeNativeClip(nativeClip);
-      return true;
+
+    beforeEach(() => {
+      leases = new CompositeDisposable();
     });
 
-    expect(await main.performAction("clip", { effect: "cut" }, { item })).toBe(true);
+    afterEach(() => {
+      leases.dispose();
+    });
 
-    expect(request).toHaveBeenCalledWith("native-clip", "^1.0.0");
-    expect(nativeClip.cutPaths).toHaveBeenCalledWith([__filename]);
-    delivery.dispose();
+    function publishClipboard() {
+      const service = {
+        copyPaths: jasmine.createSpy("copyPaths").and.resolveTo(true),
+        cutPaths: jasmine.createSpy("cutPaths").and.resolveTo(true),
+      };
+      const lease = lumine.packages.serviceHub.provide("native-clip", "1.0.0", service);
+      leases.add(lease);
+      return { service, lease };
+    }
+
+    it("warns when no clipboard provider is connected", async () => {
+      const request = spyOn(lumine.packages, "requestService");
+      const warn = spyOn(lumine.notifications, "addWarning");
+
+      expect(await main.performAction("clip", { effect: "cut" }, { item })).toBe(false);
+
+      expect(request).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledOnceWith("System clipboard service not available", {
+        detail: "The native-clip package is required for Cut/Copy file operations",
+      });
+    });
+
+    it("copies the selected file through the active provider after an earlier provider withdraws", async () => {
+      const earlier = publishClipboard();
+      const active = publishClipboard();
+      earlier.lease.dispose();
+      await main.selectList.update({ items: [item] });
+      await main.selectList.selectItem(item);
+
+      await main.selectList.runAction("fuzzy-files:copy-file");
+
+      expect(active.service.copyPaths).toHaveBeenCalledOnceWith([__filename]);
+      expect(earlier.service.copyPaths).not.toHaveBeenCalled();
+    });
+
+    it("uses the latest clipboard provider and falls back when it withdraws", async () => {
+      const earlier = publishClipboard();
+      const active = publishClipboard();
+
+      expect(await main.performAction("clip", { effect: "cut" }, { item })).toBe(true);
+      expect(active.service.cutPaths).toHaveBeenCalledOnceWith([__filename]);
+      expect(earlier.service.cutPaths).not.toHaveBeenCalled();
+
+      active.lease.dispose();
+
+      expect(await main.performAction("clip", { effect: "cut" }, { item })).toBe(true);
+      expect(earlier.service.cutPaths).toHaveBeenCalledOnceWith([__filename]);
+      expect(active.service.cutPaths).toHaveBeenCalledTimes(1);
+    });
+
+    it("propagates the active clipboard provider's error", async () => {
+      const { service } = publishClipboard();
+      const error = new Error("Clipboard failed");
+      service.copyPaths.and.rejectWith(error);
+
+      await expectAsync(main.performAction("clip", { effect: "copy" }, { item })).toBeRejectedWith(
+        error,
+      );
+    });
   });
 
   it("opens with the parsed line captured when the action starts", async () => {
