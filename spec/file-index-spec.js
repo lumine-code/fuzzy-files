@@ -1,4 +1,5 @@
 const path = require("node:path");
+const childProcess = require("node:child_process");
 const FileIndex = require("../lib/file-index");
 
 describe("file metadata worker", () => {
@@ -61,6 +62,87 @@ describe("file metadata worker", () => {
     expect(second).toBe(first);
     await second;
     expect(index.worker.exitCode !== null || index.worker.signalCode !== null).toBe(true);
+  });
+
+  it("rejects current and queued work when a live worker loses its IPC channel", async () => {
+    const fork = spyOn(childProcess, "fork").and.callFake(() =>
+      childProcess.spawn(
+        process.execPath,
+        [
+          "-e",
+          `process.on("message", ({ id, type }) => {
+            if (type === "init") {
+              process.send({ id });
+              return;
+            }
+            process.on("SIGTERM", () => {});
+            setTimeout(() => process.exit(0), 15_000);
+            process.disconnect();
+          });`,
+        ],
+        {
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          stdio: ["ignore", "ignore", "ignore", "ipc"],
+          windowsHide: true,
+        },
+      ),
+    );
+    create();
+    const previous = index;
+    const worker = previous.worker;
+    const kill = spyOn(worker, "kill").and.callThrough();
+    const inFlight = previous.snapshot(null);
+    const queued = previous.apply([file("queued.js")], []);
+    await Promise.all([
+      expectAsync(inFlight).toBeRejectedWithError(/worker disconnected/),
+      expectAsync(queued).toBeRejectedWithError(/worker disconnected/),
+    ]);
+    expect(previous.pending.size).toBe(0);
+    const retirement = previous.close();
+    expect(previous.close()).toBe(retirement);
+    await retirement;
+    expect(kill).toHaveBeenCalledOnceWith("SIGKILL");
+    expect(worker.exitCode !== null || worker.signalCode !== null).toBe(true);
+
+    fork.and.callThrough();
+    create();
+    worker.emit("message", { id: 2, result: { count: 100 } });
+    worker.emit("error", new Error("late error from the old transport"));
+    await index.apply([file("replacement.js")], []);
+    expect((await index.snapshot(null)).items.map((item) => item.nPath)).toEqual([
+      "replacement.js",
+    ]);
+  });
+
+  it("keeps transport and explicit shutdown errors separate when killing the worker fails", async () => {
+    create();
+    const failed = index;
+    const worker = failed.worker;
+    const transportError = new Error("The metadata transport failed");
+    const killError = new Error("Could not stop the metadata worker");
+    const kill = spyOn(worker, "kill").and.throwError(killError);
+
+    try {
+      await failed.tail;
+      const request = failed.request("snapshot", { referencePath: null });
+      const outcome = request.catch((error) => error);
+      worker.emit("error", transportError);
+      expect(await outcome).toBe(transportError);
+
+      // The event listener has no awaiting caller during this turn.
+      await new Promise((resolve) => setImmediate(resolve));
+      const retirement = failed.close();
+      expect(failed.close()).toBe(retirement);
+      expect(await retirement.catch((error) => error)).toBe(killError);
+    } finally {
+      index = null;
+      kill.and.callThrough();
+      if (worker.exitCode === null && worker.signalCode === null) {
+        const exited = new Promise((resolve) => worker.once("exit", resolve));
+        worker.kill("SIGKILL");
+        await exited;
+      }
+    }
   });
 
   it("rejects queued cached snapshots after the helper closes", async () => {
