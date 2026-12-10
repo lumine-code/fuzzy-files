@@ -1,11 +1,13 @@
 const fs = require("fs");
 const path = require("path");
+const { CompositeDisposable } = require("lumine");
 const temp = require("@lumine-code/fs-temp").track();
 
 describe("fuzzy-files recent files", () => {
-  let dir, main, workspaceElement, launcherLease;
+  let dir, main, workspaceElement, leases;
 
   beforeEach(async () => {
+    leases = new CompositeDisposable();
     dir = fs.realpathSync.native(temp.mkdirSync("fuzzy-files-recent-"));
     for (const name of ["alpha.txt", "beta.txt", "gamma.txt"]) {
       fs.writeFileSync(path.join(dir, name), `${name}\n`);
@@ -27,13 +29,13 @@ describe("fuzzy-files recent files", () => {
   });
 
   afterEach(async () => {
-    launcherLease?.dispose();
-    launcherLease = null;
-    // The main module is a singleton across the suite, so a service stubbed
-    // into it has to be taken back out.
-    main.openExternalService = null;
+    leases.dispose();
     await lumine.packages.deactivatePackage("fuzzy-files");
   });
+
+  function provide(name, service) {
+    leases.add(lumine.packages.serviceHub.provide(name, "1.0.0", service));
+  }
 
   function itemNamed(name) {
     return main.items.find((item) => item.fPath === name);
@@ -110,16 +112,17 @@ describe("fuzzy-files recent files", () => {
 
   it("records the file for every action over it, not only an open", async () => {
     const gamma = itemNamed("gamma.txt");
-    main.openExternalService = {
-      openExternal: jasmine.createSpy("openExternal"),
+    const openExternal = jasmine.createSpy("openExternal");
+    provide("open-external", {
+      openExternal,
       showInFolder: jasmine.createSpy("showInFolder"),
-    };
+    });
     const selectList = await showList();
     await selectList.selectItem(gamma);
 
     await selectList.runAction("fuzzy-files:open-external");
 
-    expect(main.openExternalService.openExternal).toHaveBeenCalledWith(gamma.aPath);
+    expect(openExternal).toHaveBeenCalledWith(gamma.aPath);
     expect(main.recentlyUsed).toEqual([gamma.aPath]);
   });
 
@@ -127,7 +130,8 @@ describe("fuzzy-files recent files", () => {
     const alpha = itemNamed("alpha.txt");
     const gamma = itemNamed("gamma.txt");
     const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
-    main.openExternalService = { openExternal: jasmine.createSpy("openExternal") };
+    const openExternal = jasmine.createSpy("openExternal");
+    provide("open-external", { openExternal });
     const selectList = await showList();
     await selectList.selectItem(alpha);
     const index = selectList.getDisplayedItems().findIndex((item) => item.aPath === gamma.aPath);
@@ -145,7 +149,7 @@ describe("fuzzy-files recent files", () => {
     );
     await action;
 
-    expect(main.openExternalService.openExternal).toHaveBeenCalledWith(gamma.aPath);
+    expect(openExternal).toHaveBeenCalledWith(gamma.aPath);
     expect(open).not.toHaveBeenCalled();
     expect(main.recentlyUsed).toEqual([gamma.aPath]);
   });
@@ -154,7 +158,7 @@ describe("fuzzy-files recent files", () => {
     const gamma = itemNamed("gamma.txt");
     const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
     const choose = jasmine.createSpy("choose opener").and.resolveTo();
-    launcherLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: choose });
+    provide("launcher", { open: choose });
     const selectList = await showList();
     const index = selectList.getDisplayedItems().findIndex((item) => item.aPath === gamma.aPath);
     const row = selectList.getElement().querySelectorAll("li[role='option']")[index];

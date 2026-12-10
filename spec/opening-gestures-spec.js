@@ -31,7 +31,7 @@ describe("fuzzy-files standard opening gestures", () => {
       openExternal: jasmine.createSpy("openExternal").and.resolveTo(""),
       showInFolder: jasmine.createSpy("showInFolder").and.resolveTo(""),
     };
-    owner.openExternalService = external;
+    leases.add(lumine.packages.serviceHub.provide("open-external", "1.0.0", external));
     spyOn(lumine.application, "openWindow").and.resolveTo();
     open = spyOn(lumine.workspace, "open").and.callThrough();
     model = host.getModel();
@@ -41,7 +41,6 @@ describe("fuzzy-files standard opening gestures", () => {
 
   afterEach(async () => {
     leases.dispose();
-    owner.openExternalService = null;
     await lumine.packages.deactivatePackage("fuzzy-files");
     await host.destroy();
     for (const editor of lumine.workspace.getTextEditors()) {
