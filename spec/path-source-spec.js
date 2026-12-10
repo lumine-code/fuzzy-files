@@ -86,6 +86,43 @@ describe("the shared finder and path-completion source", () => {
     expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the same observer for overlapping finder loads during a refresh", async () => {
+    await request("// ./asset");
+    // A refresh can start before the next change updates the observer's status.
+    lumine.project.isIndexing.and.returnValue(true);
+    const snapshot = spyOn(main, "listSnapshot").and.callThrough();
+    const controller = new AbortController();
+    const cancelled = main.loadListSource(controller.signal);
+    const kept = main.loadListSource();
+    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
+    expect(snapshot).not.toHaveBeenCalled();
+
+    controller.abort();
+    await expectAsync(cancelled).toBeRejectedWithError("File indexing was cancelled.");
+    expect(snapshot).not.toHaveBeenCalled();
+
+    lumine.project.isIndexing.and.returnValue(false);
+    emit([]);
+    expect((await kept).items.map(({ aPath }) => aPath)).toEqual([...paths].sort());
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels pending index waiters when their package deactivates", async () => {
+    lumine.project.isIndexing.and.returnValue(true);
+    const pending = main.whenIndexed();
+    const rejection = expectAsync(pending).toBeRejectedWithError("File indexing was cancelled.");
+
+    await lumine.packages.deactivatePackage("fuzzy-files");
+    expect(disposed).toBe(1);
+    await rejection;
+
+    lumine.project.isIndexing.and.returnValue(false);
+    const next = await lumine.packages.startPackage("fuzzy-files");
+    main = next.mainModule;
+    await main.whenIndexed();
+    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(2);
+  });
+
   it("applies ignored names to both surfaces without refreshing the index", async () => {
     await request("// ./asset");
     lumine.config.set("fuzzy-files.ignoredNames", ["*.png"]);
