@@ -165,6 +165,11 @@
     }
   },
   "consumedServices": {
+    "launcher": {
+      "versions": {
+        "^1.0.0": "consumeLauncher"
+      }
+    },
     "open-external": {
       "versions": {
         "^1.0.0": "consumeOpenExternal"

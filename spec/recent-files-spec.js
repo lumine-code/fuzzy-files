@@ -3,7 +3,7 @@ const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 
 describe("fuzzy-files recent files", () => {
-  let dir, main, workspaceElement;
+  let dir, main, workspaceElement, launcherLease;
 
   beforeEach(async () => {
     dir = fs.realpathSync.native(temp.mkdirSync("fuzzy-files-recent-"));
@@ -27,6 +27,8 @@ describe("fuzzy-files recent files", () => {
   });
 
   afterEach(async () => {
+    launcherLease?.dispose();
+    launcherLease = null;
     // The main module is a singleton across the suite, so a service stubbed
     // into it has to be taken back out.
     main.openExternalService = null;
@@ -151,8 +153,8 @@ describe("fuzzy-files recent files", () => {
   it("opens the chooser for the Alt-clicked file even without an external service", async () => {
     const gamma = itemNamed("gamma.txt");
     const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
-    const choose = jasmine.createSpy("choose opener");
-    const command = lumine.commands.add("lumine-workspace", "launcher:open", choose);
+    const choose = jasmine.createSpy("choose opener").and.resolveTo();
+    launcherLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: choose });
     const selectList = await showList();
     const index = selectList.getDisplayedItems().findIndex((item) => item.aPath === gamma.aPath);
     const row = selectList.getElement().querySelectorAll("li[role='option']")[index];
@@ -162,11 +164,10 @@ describe("fuzzy-files recent files", () => {
       new MouseEvent("click", { altKey: true, button: 0, bubbles: true, cancelable: true }),
     );
     const result = await action;
-    command.dispose();
 
     expect(result.command).toBe("fuzzy-files:choose-opener");
     expect(choose).toHaveBeenCalledTimes(1);
-    expect(choose.calls.mostRecent().args[0].detail.path).toBe(gamma.aPath);
+    expect(choose.calls.mostRecent().args[0].path).toBe(gamma.aPath);
     expect(open).not.toHaveBeenCalled();
     expect(main.recentlyUsed).toEqual([]);
   });

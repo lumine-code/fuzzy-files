@@ -68,6 +68,7 @@ Automatic path completion applies a configurable context budget before reading t
 - [`fuzzy-files.score-modifier`](docs/fuzzy-files.score-modifier.md): provided to let other packages register functions that boost or penalize the score of search results.
 - `autocomplete.provider`: provided to suggest project file paths while typing.
 - `background-tips.provider`: provided to explain finding files, opening splits, and completing paths.
+- `launcher`: consumed to choose an opener for the selected file.
 - `open-external`: consumed to open files with the configured external application.
 - `native-clip`: consumed to cut and copy files to the system clipboard.
 - `tree-view.selection`: consumed to reveal the selected file in the tree view.
