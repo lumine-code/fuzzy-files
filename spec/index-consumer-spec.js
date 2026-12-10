@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { CompositeDisposable, WindowContributionRegistry } = require("lumine");
 const temp = require("@lumine-code/fs-temp").track();
 
 // What this package owns is the derivation on top of the project's file index:
@@ -69,6 +70,108 @@ describe("fuzzy-files as a file-index consumer", () => {
 
     await lumine.commands.dispatch(workspaceElement, "fuzzy-files:toggle");
     expect(lumine.project.observeFilePaths).toHaveBeenCalled();
+  });
+
+  describe("index status tiles", () => {
+    let registrations;
+
+    beforeEach(() => {
+      jasmine.useRealClock();
+      registrations = new CompositeDisposable();
+    });
+
+    afterEach(async () => {
+      registrations.dispose();
+      await lumine.workspace.discardEditorWindows();
+    });
+
+    function statusBars() {
+      const windows = new WindowContributionRegistry({ workspace: lumine.workspace });
+      registrations.add(windows);
+      const bars = new Map();
+      const tiles = new Map();
+      const service = {
+        observeWindows(callback, { windows: scope = "main" } = {}) {
+          return windows.observe({
+            windows: scope,
+            create(context) {
+              const { window } = context;
+              if (!bars.has(window)) {
+                const items = new Set();
+                tiles.set(window, items);
+                bars.set(window, {
+                  addRightTile({ item }) {
+                    items.add(item);
+                    return { destroy: () => items.delete(item) };
+                  },
+                });
+              }
+              return callback(bars.get(window), context);
+            },
+          });
+        },
+      };
+      return { service, tiles };
+    }
+
+    function provide(service) {
+      const registration = lumine.packages.serviceHub.provide("status-bar", "2.0.0", service);
+      registrations.add(registration);
+      return registration;
+    }
+
+    it("displays the shared crawl separately in current and future windows", async () => {
+      const { service, tiles } = statusBars();
+      provide(service);
+      await activate("fuzzy-files:clear-recent");
+      const local = lumine.workspace.getMainWindow();
+      expect(tiles.get(local).size).toBe(0);
+      expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+
+      emit({ indexing: true });
+      main.observeIndex();
+      expect([...tiles.get(local)][0].ownerDocument).toBe(local.getDocument());
+      const detached = await lumine.workspace.openEditorWindow({ show: false });
+      expect([...tiles.get(detached)][0].ownerDocument).toBe(detached.getDocument());
+
+      emit({ indexing: false });
+      expect(tiles.get(local).size).toBe(0);
+      expect(tiles.get(detached).size).toBe(0);
+
+      emit({ indexing: true });
+      await lumine.workspace.releaseEditorWindow(detached);
+      expect(tiles.get(detached).size).toBe(0);
+      expect(tiles.get(local).size).toBe(1);
+      await lumine.packages.deactivatePackage("fuzzy-files");
+      expect(tiles.get(local).size).toBe(0);
+    });
+
+    it("preserves duplicate leases and restores the previous window's status bar", async () => {
+      await activate("fuzzy-files:clear-recent");
+      main.observeIndex();
+      emit({ indexing: true });
+      const local = lumine.workspace.getMainWindow();
+      const previous = statusBars();
+      const first = provide(previous.service);
+      const surviving = provide(previous.service);
+      const duplicate = provide(previous.service);
+      const originalTile = [...previous.tiles.get(local)][0];
+
+      first.dispose();
+      duplicate.dispose();
+      expect([...previous.tiles.get(local)]).toEqual([originalTile]);
+
+      const current = statusBars();
+      const replacement = provide(current.service);
+      expect(previous.tiles.get(local).size).toBe(0);
+      expect(current.tiles.get(local).size).toBe(1);
+
+      replacement.dispose();
+      expect(current.tiles.get(local).size).toBe(0);
+      expect(previous.tiles.get(local).size).toBe(1);
+      surviving.dispose();
+      expect(previous.tiles.get(local).size).toBe(0);
+    });
   });
 
   it("opens the finder when the core has no URI-change event", async () => {
