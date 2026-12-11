@@ -55,6 +55,9 @@ describe("lazy path completion imports", () => {
     spyOn(main, "observeIndex").and.callThrough();
     const pending = provider.getSuggestions(request());
     await lumine.packages.deactivatePackage("fuzzy-files");
+    // A loader that never finishes must not keep the retired completion alive.
+    const retired = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve))]);
+    expect(retired).toEqual([]);
     release();
     expect(await pending).toEqual([]);
     expect(provider.provider).toBeNull();
