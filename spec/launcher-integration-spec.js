@@ -18,6 +18,7 @@ describe("fuzzy-files native Launcher flow", () => {
     chooser = (await lumine.packages.activatePackage("launcher")).mainModule;
     main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
     const item = {
+      id: selectedPath,
       aPath: selectedPath,
       pPath: scratch,
       fPath: "selected.txt",

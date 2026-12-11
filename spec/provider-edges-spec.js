@@ -26,7 +26,7 @@ describe("fuzzy-files file action provider ownership", () => {
   }
 
   async function run(action) {
-    const item = { aPath, pPath: directory, fPath: path.basename(aPath), distance: 1 };
+    const item = { id: aPath, aPath, pPath: directory, fPath: path.basename(aPath), distance: 1 };
     await model.update({ items: [item] });
     await model.selectItem(item);
     await model.runAction(`fuzzy-files:${action}`);

@@ -20,6 +20,7 @@ describe("fuzzy-files standard opening gestures", () => {
     const main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
     owner = main;
     items = [alphaPath, betaPath].map((aPath) => ({
+      id: aPath,
       aPath,
       pPath: scratch,
       fPath: path.basename(aPath),

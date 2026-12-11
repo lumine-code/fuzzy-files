@@ -20,6 +20,23 @@ describe("file metadata worker", () => {
     return matcher;
   }
 
+  function holdFirstPage() {
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const request = index.request.bind(index);
+    let holding = false;
+    const spy = spyOn(index, "request").and.callFake(async (type, data) => {
+      const result = await request(type, data);
+      if (type === "page" && !holding) {
+        holding = true;
+        entered.resolve();
+        await released.promise;
+      }
+      return result;
+    });
+    return { entered: entered.promise, release: released.resolve, spy };
+  }
+
   it("does not reuse a snapshot from a replaced metadata worker", async () => {
     create();
     await index.apply([file("old.js")], []);
@@ -92,9 +109,11 @@ describe("file metadata worker", () => {
     const worker = previous.worker;
     const kill = spyOn(worker, "kill").and.callThrough();
     const inFlight = previous.snapshot(null);
+    const shared = previous.snapshot(null);
     const queued = previous.apply([file("queued.js")], []);
     await Promise.all([
       expectAsync(inFlight).toBeRejectedWithError(/worker disconnected/),
+      expectAsync(shared).toBeRejectedWithError(/worker disconnected/),
       expectAsync(queued).toBeRejectedWithError(/worker disconnected/),
     ]);
     expect(previous.pending.size).toBe(0);
@@ -239,5 +258,76 @@ describe("file metadata worker", () => {
     await index.close();
     await rejected;
     expect(index.pending.size).toBe(0);
+  });
+
+  it("releases a cancelled finder while another finder receives the shared pages", async () => {
+    create();
+    const paths = Array.from({ length: 8194 }, (_, i) => file(`file-${i}.js`));
+    await index.apply(paths, []);
+    const { entered, release, spy } = holdFirstPage();
+    const controller = new AbortController();
+    const first = index.snapshot(file("first.js"), null, controller.signal).catch((error) => error);
+    const second = index.snapshot(file("second.js"));
+    try {
+      await entered;
+      controller.abort("first finder closed");
+      const failure = await Promise.race([first, new Promise((resolve) => setImmediate(resolve))]);
+      expect(failure?.name).toBe("AbortError");
+      expect(failure?.cause).toBe("first finder closed");
+    } finally {
+      release();
+    }
+    const snapshot = await second;
+    expect(snapshot.items.map(({ aPath }) => aPath)).toEqual(paths.sort());
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.bySlot)).toBe(true);
+    expect(await index.snapshot(file("third.js"))).toBe(snapshot);
+    expect(spy.calls.allArgs().filter(([type]) => type === "page").length).toBe(2);
+  });
+
+  it("stops requesting pages when the last finder cancels", async () => {
+    create();
+    const paths = Array.from({ length: 8194 }, (_, i) => file(`file-${i}.js`));
+    await index.apply(paths, []);
+    const { entered, release, spy } = holdFirstPage();
+    const first = new AbortController();
+    const second = new AbortController();
+    const outcomes = Promise.allSettled([
+      index.snapshot(file("first.js"), null, first.signal),
+      index.snapshot(file("second.js"), null, second.signal),
+    ]);
+    try {
+      await entered;
+      first.abort();
+      second.abort();
+      const cancelled = await Promise.race([
+        outcomes,
+        new Promise((resolve) => setImmediate(resolve)),
+      ]);
+      expect(cancelled?.map(({ reason }) => reason?.name)).toEqual(["AbortError", "AbortError"]);
+    } finally {
+      release();
+    }
+    await index.tail;
+    expect(spy.calls.allArgs().filter(([type]) => type === "page").length).toBe(1);
+    expect((await index.snapshot(file("third.js"))).items.length).toBe(8194);
+  });
+
+  it("keeps a snapshot queued after an update separate from the pending older revision", async () => {
+    create();
+    await index.apply([file("a.js")], []);
+    const { entered, release } = holdFirstPage();
+    const first = index.snapshot(file("first.js"));
+    await entered;
+    const update = index.apply([file("b.js")], [file("a.js")]);
+    const second = index.snapshot(file("second.js"));
+    release();
+
+    await update;
+    const old = await first;
+    const current = await second;
+    expect(old.items.map(({ nPath }) => nPath)).toEqual(["a.js"]);
+    expect(current.items.map(({ nPath }) => nPath)).toEqual(["b.js"]);
+    expect(current.revision).toBe(old.revision + 1);
   });
 });

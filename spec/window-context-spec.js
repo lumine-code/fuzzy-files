@@ -23,6 +23,46 @@ describe("window-local file finders", () => {
     for (const file of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, file));
     fs.rmdirSync(directory);
   });
+
+  it("pages one path snapshot for two finders in the same directory", async () => {
+    const workspace = lumine.workspace;
+    const mainWindow = workspace.getMainWindow();
+    const first = await workspace.open(path.join(directory, "first.txt"));
+    const extra = await workspace.openEditorWindow({ show: false });
+    const second = await workspace.open(path.join(directory, "second.txt"), {
+      pane: extra.getEditorContainer().getActivePane(),
+    });
+    await lumine.commands.dispatch(first.getElement(), "fuzzy-files:toggle");
+    await lumine.commands.dispatch(second.getElement(), "fuzzy-files:toggle");
+    const main = lumine.packages.getActivePackage("fuzzy-files").mainModule;
+    await main.whenPrepared();
+    const local = main.finders.get(mainWindow);
+    const remote = main.finders.get(extra);
+    await local.model.setQuery("second");
+    await remote.model.setQuery("first");
+
+    const request = spyOn(main.fileIndex, "request").and.callThrough();
+    const paths = Array.from({ length: 8194 }, (_, index) =>
+      path.join(directory, "nested", `data-${index}.txt`),
+    );
+    await main.queueIndexChanges(paths, []);
+
+    expect(request.calls.allArgs().filter(([type]) => type === "page").length).toBe(2);
+    expect(local.snapshot.items === remote.snapshot.items).toBe(true);
+    expect(local.model.workerPreparation.client).toBe(remote.model.workerPreparation.client);
+    expect(local.model.model._records).toBe(remote.model.model._records);
+    expect(local.model.workerPreparation.rankings === remote.model.workerPreparation.rankings).toBe(
+      false,
+    );
+    expect(local.snapshot.items.map(({ aPath }) => aPath)).toEqual(
+      [first.getPath(), second.getPath(), ...paths].sort(),
+    );
+    expect(local.snapshot.items.find(({ aPath }) => aPath === first.getPath()).distance).toBe(1);
+    expect(local.snapshot.items.find(({ aPath }) => aPath === paths[0]).distance).toBe(2);
+    expect(local.model.getQuery()).toBe("second");
+    expect(remote.model.getQuery()).toBe("first");
+  });
+
   it("keeps independent queries and opens splits in the invoking window", async () => {
     const workspace = lumine.workspace;
     const mainWindow = workspace.getMainWindow();

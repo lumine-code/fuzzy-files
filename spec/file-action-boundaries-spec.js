@@ -48,7 +48,7 @@ describe("fuzzy-files native file action boundaries", () => {
     main = root = null;
   });
   async function selected(file) {
-    const item = { aPath: file, fPath: path.basename(file) };
+    const item = { id: file, aPath: file, fPath: path.basename(file) };
     await main.selectList.update({ items: [item] });
     main.selectList.selectItem(item);
     expect(main.selectList.getSelectedItem()).toBe(item);

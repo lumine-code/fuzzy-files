@@ -40,6 +40,7 @@ describe("fuzzy-files item actions", () => {
     await main.selectList.update({
       items: [
         {
+          id: __filename,
           aPath: __filename,
           pPath: __dirname,
           fPath: "item-actions-spec.js",
@@ -102,6 +103,7 @@ describe("fuzzy-files item actions", () => {
     await main.selectList.update({
       items: [
         {
+          id: __filename,
           aPath: __filename,
           pPath: __dirname,
           fPath: "item-actions-spec.js",
@@ -138,6 +140,7 @@ describe("fuzzy-files item actions", () => {
     await main.selectList.update({
       items: [
         {
+          id: __filename,
           aPath: __filename,
           pPath: __dirname,
           fPath: "item-actions-spec.js",
@@ -157,6 +160,7 @@ describe("fuzzy-files item actions", () => {
   describe("file clipboard actions", () => {
     let leases;
     const item = {
+      id: __filename,
       aPath: __filename,
       pPath: __dirname,
       fPath: "item-actions-spec.js",
@@ -234,6 +238,7 @@ describe("fuzzy-files item actions", () => {
 
   it("opens with the parsed line captured when the action starts", async () => {
     const item = {
+      id: __filename,
       aPath: __filename,
       pPath: __dirname,
       fPath: "item-actions-spec.js",
@@ -255,6 +260,7 @@ describe("fuzzy-files item actions", () => {
     await main.selectList.update({
       items: [
         {
+          id: __filename,
           aPath: __filename,
           pPath: __dirname,
           fPath: "item-actions-spec.js",
