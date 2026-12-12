@@ -57,6 +57,19 @@ describe("File proximity command context", () => {
     });
   });
 
+  it("ignores unrelated URI notifications without reading the invoking path", async () => {
+    const origin = addItem(
+      lumine.workspace.getActivePane(),
+      path.join(root, "near", "document.pdf"),
+    );
+    await lumine.commands.dispatch(origin, "fuzzy-files:toggle");
+    const read = spyOn(origin, "getPath").and.callThrough();
+    main.activeItemPathChanged(document.createElement("div"));
+    expect(read).not.toHaveBeenCalled();
+    main.activeItemPathChanged(origin);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("applies no proximity bonus when the invoking item has no path", async () => {
     const pane = lumine.workspace.getActivePane();
     addItem(pane, path.join(root, "near", "previous.pdf"));

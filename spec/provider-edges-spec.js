@@ -39,6 +39,26 @@ describe("fuzzy-files file action provider ownership", () => {
     };
   }
 
+  it("ignores modifier leases and invalidations from a retired activation", async () => {
+    const previous = lumine.packages.getActivePackage("fuzzy-files").mainModule;
+    const service = previous.provideFuzzyFilesScoreModifier();
+    const score = (value) => value;
+    const stale = service.add(score);
+    await lumine.packages.deactivatePackage("fuzzy-files");
+    const current = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
+    expect(current.scoreModifiers).not.toContain(score);
+    const currentLease = current.provideFuzzyFilesScoreModifier().add(score);
+    leases.add(currentLease);
+    const refresh = spyOn(current, "refreshScoreModifiers").and.resolveTo();
+    stale.dispose();
+    await service.invalidate(score);
+    const late = (value) => value + 1;
+    leases.add(service.add(late));
+    expect(refresh).not.toHaveBeenCalled();
+    expect(current.scoreModifiers).toContain(score);
+    expect(current.scoreModifiers).not.toContain(late);
+  });
+
   it("keeps the newest external provider and falls back through live registrations", async () => {
     const { shell } = require("electron");
     const nativeOpen = spyOn(shell, "openPath").and.resolveTo("");

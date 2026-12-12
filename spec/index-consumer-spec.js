@@ -419,6 +419,26 @@ describe("fuzzy-files as a file-index consumer", () => {
     expect(list.getItems().map((item) => item.nPath)).toEqual(["beta.js", "gamma.js"]);
   });
 
+  it("ignores a late preparation failure after a newer refresh has been published", async () => {
+    jasmine.useRealClock();
+    await activate();
+    const list = main.ensureFinder().getModel();
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const prepare = list.prepareItems.bind(list);
+    const stub = spyOn(list, "prepareItems").and.callFake(() => {
+      stub.and.callFake(prepare);
+      entered.resolve();
+      return gate.promise;
+    });
+    const stale = main.syncList();
+    await entered.promise;
+    await main.syncList();
+    gate.reject(new Error("retired preparation"));
+    await expectAsync(stale).toBeResolved();
+    expect(list.getItemCount()).toBe(3);
+  });
+
   it("cancels a pending refresh when the package deactivates", async () => {
     jasmine.useRealClock();
     await activate();
