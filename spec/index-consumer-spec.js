@@ -205,7 +205,7 @@ describe("fuzzy-files as a file-index consumer", () => {
   it("lists paths in order with an empty query", async () => {
     await activate();
     await main.materialize();
-    expect(main.selectList.getQueryEditor().getPlaceholderText()).toBe("Example: file.js:42");
+    expect(main.selectList.getPlaceholderText()).toBe("");
     expect(main.selectList.getQuery()).toBe("");
     // The index is unsorted, and this is the only place the order shows: the
     // first page of an unqueried list is otherwise arbitrary and reshuffles on
