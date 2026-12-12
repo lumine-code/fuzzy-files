@@ -62,6 +62,33 @@ describe("the shared finder and path-completion source", () => {
     expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
   });
 
+  it("does not read completion text for a document without a relative path", async () => {
+    const untitled = await lumine.workspace.open();
+    const read = spyOn(untitled, "getTextInRange").and.callThrough();
+    try {
+      expect(await request("require('./asset", untitled)).toEqual([]);
+      expect(read).not.toHaveBeenCalled();
+      expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+    } finally {
+      untitled.destroy();
+    }
+  });
+
+  it("retains the best ten in stable order and rewrites only those insertions", async () => {
+    const rewrite = jasmine.createSpy("rewrite extension").and.returnValue(".mjs");
+    const loaded = await provider.loadProvider();
+    loaded.scopes = [{ scopes: "*", pathSyntax: true, replaceOnInsert: [["\\.js$", rewrite]] }];
+    const names = Array.from({ length: 60 }, (_, index) => `asset-${99 - index}.js`);
+    paths = [...names, "asset.js"].map((name) => path.join(root, name));
+    const results = await request("// ./asset");
+    expect(results.map(({ displayText }) => displayText)).toEqual([
+      "asset.js",
+      ...names.slice(0, 9),
+    ]);
+    expect(results[0].text).toBe("./asset.mjs");
+    expect(rewrite).toHaveBeenCalledTimes(10);
+  });
+
   it("keeps the source lazy outside a path context and while disabled", async () => {
     expect(await request("const value = 1")).toEqual([]);
     lumine.config.set("fuzzy-files.pathCompletion.enabled", false);
