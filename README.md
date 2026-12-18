@@ -10,6 +10,7 @@ Fork of [pulsar-edit/pulsar](https://github.com/pulsar-edit/pulsar) (`packages/f
 - **Line navigation**: jumps to a specific line using `:` syntax such as `file.js:42`.
 - **Recent files**: recently used files stay on top while the query is empty.
 - **Multiple projects**: searches across every open project path.
+- **Git colors**: shows file status in search results, including unsaved edits and staged changes.
 - **Real-time updates**: reads the editor's shared project file index, so the list follows the filesystem as files come and go.
 - **Path actions**: copies, inserts, or reveals file paths in several formats.
 - **Path completion**: suggests paths from the same filtered project files while typing imports or explicit relative paths.

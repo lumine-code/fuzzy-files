@@ -4,9 +4,12 @@ module.exports = {
   dependencies: [],
   viewport: { width: 1100, height: 720 },
   async before() {},
-  async prepare(context) {
-    const { state, open } = context;
+  async prepare({ state, open, fixture }) {
+    const fs = require("node:fs");
+    fs.writeFileSync(fixture("signal-samples.json"), "[0.2, 0.8, -0.5, 1.0, 0.4]\n");
     state.editor = await open("signal.js");
+    state.editor.setText(state.editor.getText().replace("smooth(3)", "smooth(4)"));
+    await state.editor.save();
   },
   scenes: [
     {
@@ -14,26 +17,15 @@ module.exports = {
       file: "demo.png",
       caption: "Find a project file by name.",
       timeout: 60000,
-      async run(context) {
-        const { lumine, state, waitFor } = context;
-        {
-          lumine.commands.dispatch(lumine.views.getView(state.editor), "fuzzy-files:toggle");
-          await waitFor(
-            () => lumine.workspace.getModalPanels().some((p) => p.isVisible()),
-            "action picker",
-          );
-          const input = lumine.workspace
-            .getModalPanels()
-            .find((p) => p.isVisible())
-            .getElement()
-            .querySelector("lumine-text-editor[mini]");
-          if (!input) throw new Error("Missing picker input");
-          input.getModel().setText("signal");
-        }
+      async run({ command, state }) {
+        await command("fuzzy-files:toggle", state.editor.getElement());
+        document.querySelector(".fuzzy-files lumine-text-editor[mini]").getModel().setText("sig");
       },
-      ready(context) {
-        const { lumine } = context;
-        return Boolean(lumine.workspace.getModalPanels().some((panel) => panel.isVisible()));
+      ready() {
+        return Boolean(
+          document.querySelector(".fuzzy-files .primary-text.status-modified .character-match") &&
+          document.querySelector(".fuzzy-files .primary-text.status-added .character-match"),
+        );
       },
     },
   ],
