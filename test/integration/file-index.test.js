@@ -123,14 +123,11 @@ describe("file metadata worker", () => {
       assert.rejects(shared, { message: /worker disconnected/ }),
       assert.rejects(queued, { message: /worker disconnected/ }),
     ]);
-    assert.ok(previous.pending.size === 0);
+    assert.equal(previous.pending.size, 0);
     const retirement = previous.close();
     assert.equal(previous.close(), retirement);
     await retirement;
-    assert.deepEqual(
-      kill.mock.calls.map((call) => call.arguments),
-      [["SIGKILL"]],
-    );
+    assert.deepEqual(globalThis.callArgs(kill), [["SIGKILL"]]);
     assert.equal(worker.exitCode !== null || worker.signalCode !== null, true);
 
     fork.mock.mockImplementation(originalFork);
@@ -282,7 +279,7 @@ describe("file metadata worker", () => {
     const rejected = assert.rejects(pending);
     await index.close();
     await rejected;
-    assert.ok(index.pending.size === 0);
+    assert.equal(index.pending.size, 0);
   });
 
   it("releases a cancelled finder while another finder receives the shared pages", async (t) => {
@@ -310,10 +307,7 @@ describe("file metadata worker", () => {
     assert.equal(Object.isFrozen(snapshot), true);
     assert.equal(Object.isFrozen(snapshot.bySlot), true);
     assert.equal(await index.snapshot(file("third.js")), snapshot);
-    assert.equal(
-      spy.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
-      2,
-    );
+    assert.equal(globalThis.callArgs(spy).filter(([type]) => type === "page").length, 2);
   });
 
   it("stops requesting pages when the last finder cancels", async (t) => {
@@ -343,10 +337,7 @@ describe("file metadata worker", () => {
       release();
     }
     await index.tail;
-    assert.equal(
-      spy.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
-      1,
-    );
+    assert.equal(globalThis.callArgs(spy).filter(([type]) => type === "page").length, 1);
     assert.equal((await index.snapshot(file("third.js"))).items.length, 8194);
   });
 

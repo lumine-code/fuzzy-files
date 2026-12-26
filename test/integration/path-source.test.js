@@ -198,7 +198,7 @@ describe("the shared finder and path-completion source", () => {
     await lumine.packages.startPackage("autocomplete");
     await request("// ./asset");
     await lumine.packages.deactivatePackage("autocomplete");
-    assert.ok(disposed === 0);
+    assert.equal(disposed, 0);
     assert.equal(main.itemsByPath.size, 2);
     await lumine.packages.startPackage("autocomplete");
     assert.equal(main.provideAutocomplete(), provider);
@@ -212,7 +212,7 @@ describe("the shared finder and path-completion source", () => {
     const previousProvider = provider;
     await lumine.packages.deactivatePackage("fuzzy-files");
     assert.equal(disposed, 1);
-    assert.ok(main.itemsByPath.size === 0);
+    assert.equal(main.itemsByPath.size, 0);
     const next = await lumine.packages.startPackage("fuzzy-files");
     main = next.mainModule;
     provider = main.provideAutocomplete();

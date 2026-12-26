@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable } = require("lumine");
@@ -126,9 +125,7 @@ describe("fuzzy-files recent files", () => {
 
     await selectList.runAction("fuzzy-files:open-external");
 
-    assert.ok(
-      openExternal.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [gamma.aPath])),
-    );
+    globalThis.assertCalledWith(openExternal, gamma.aPath);
     assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
 
@@ -156,9 +153,7 @@ describe("fuzzy-files recent files", () => {
     );
     await action;
 
-    assert.ok(
-      openExternal.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [gamma.aPath])),
-    );
+    globalThis.assertCalledWith(openExternal, gamma.aPath);
     assert.equal(open.mock.callCount(), 0);
     assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
@@ -195,11 +190,7 @@ describe("fuzzy-files recent files", () => {
 
     await selectList.runAction("fuzzy-files:trash");
 
-    assert.ok(
-      lumine.shell.trashItem.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [gamma.aPath]),
-      ),
-    );
+    globalThis.assertCalledWith(lumine.shell.trashItem, gamma.aPath);
     assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
 

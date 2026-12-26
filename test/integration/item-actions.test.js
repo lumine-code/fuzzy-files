@@ -159,11 +159,7 @@ describe("fuzzy-files item actions", () => {
 
     await main.selectList.runAction("fuzzy-files:trash");
 
-    assert.ok(
-      lumine.shell.trashItem.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [__filename]),
-      ),
-    );
+    globalThis.assertCalledWith(lumine.shell.trashItem, __filename);
     assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
   });
 
@@ -202,17 +198,14 @@ describe("fuzzy-files item actions", () => {
       assert.equal(await main.performAction("clip", { effect: "cut" }, { item }), false);
 
       assert.equal(request.mock.callCount(), 0);
-      assert.deepEqual(
-        warn.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(warn), [
         [
-          [
-            "System clipboard service not available",
-            {
-              detail: "The native-clip package is required for Cut/Copy file operations",
-            },
-          ],
+          "System clipboard service not available",
+          {
+            detail: "The native-clip package is required for Cut/Copy file operations",
+          },
         ],
-      );
+      ]);
     });
 
     it("copies the selected file through the active provider after an earlier provider withdraws", async (t) => {
@@ -224,10 +217,7 @@ describe("fuzzy-files item actions", () => {
 
       await main.selectList.runAction("fuzzy-files:copy-file");
 
-      assert.deepEqual(
-        active.service.copyPaths.mock.calls.map((call) => call.arguments),
-        [[[__filename]]],
-      );
+      assert.deepEqual(globalThis.callArgs(active.service.copyPaths), [[[__filename]]]);
       assert.equal(earlier.service.copyPaths.mock.callCount(), 0);
     });
 
@@ -236,19 +226,13 @@ describe("fuzzy-files item actions", () => {
       const active = publishClipboard(t);
 
       assert.equal(await main.performAction("clip", { effect: "cut" }, { item }), true);
-      assert.deepEqual(
-        active.service.cutPaths.mock.calls.map((call) => call.arguments),
-        [[[__filename]]],
-      );
+      assert.deepEqual(globalThis.callArgs(active.service.cutPaths), [[[__filename]]]);
       assert.equal(earlier.service.cutPaths.mock.callCount(), 0);
 
       active.lease.dispose();
 
       assert.equal(await main.performAction("clip", { effect: "cut" }, { item }), true);
-      assert.deepEqual(
-        earlier.service.cutPaths.mock.calls.map((call) => call.arguments),
-        [[[__filename]]],
-      );
+      assert.deepEqual(globalThis.callArgs(earlier.service.cutPaths), [[[__filename]]]);
       assert.equal(active.service.cutPaths.mock.callCount(), 1);
     });
 

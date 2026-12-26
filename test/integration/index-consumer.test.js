@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable, WindowContributionRegistry } = require("lumine");
@@ -128,7 +127,7 @@ describe("fuzzy-files as a file-index consumer", () => {
       provide(service);
       await activate("fuzzy-files:clear-recent");
       const local = lumine.workspace.getMainWindow();
-      assert.ok(tiles.get(local).size === 0);
+      assert.equal(tiles.get(local).size, 0);
       assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
 
       emit({ indexing: true });
@@ -138,15 +137,15 @@ describe("fuzzy-files as a file-index consumer", () => {
       assert.equal([...tiles.get(detached)][0].ownerDocument, detached.getDocument());
 
       emit({ indexing: false });
-      assert.ok(tiles.get(local).size === 0);
-      assert.ok(tiles.get(detached).size === 0);
+      assert.equal(tiles.get(local).size, 0);
+      assert.equal(tiles.get(detached).size, 0);
 
       emit({ indexing: true });
       await lumine.workspace.releaseEditorWindow(detached);
-      assert.ok(tiles.get(detached).size === 0);
+      assert.equal(tiles.get(detached).size, 0);
       assert.equal(tiles.get(local).size, 1);
       await lumine.packages.deactivatePackage("fuzzy-files");
-      assert.ok(tiles.get(local).size === 0);
+      assert.equal(tiles.get(local).size, 0);
     });
 
     it("preserves duplicate leases and restores the previous window's status bar", async () => {
@@ -166,14 +165,14 @@ describe("fuzzy-files as a file-index consumer", () => {
 
       const current = statusBars();
       const replacement = provide(current.service);
-      assert.ok(previous.tiles.get(local).size === 0);
+      assert.equal(previous.tiles.get(local).size, 0);
       assert.equal(current.tiles.get(local).size, 1);
 
       replacement.dispose();
-      assert.ok(current.tiles.get(local).size === 0);
+      assert.equal(current.tiles.get(local).size, 0);
       assert.equal(previous.tiles.get(local).size, 1);
       surviving.dispose();
-      assert.ok(previous.tiles.get(local).size === 0);
+      assert.equal(previous.tiles.get(local).size, 0);
     });
   });
 
@@ -223,7 +222,7 @@ describe("fuzzy-files as a file-index consumer", () => {
     await activate();
     lumine.config.set("fuzzy-files.ignoredNames", ["*.js"]);
     await main?.whenPrepared();
-    assert.ok(main.itemsByPath.size === 0);
+    assert.equal(main.itemsByPath.size, 0);
 
     lumine.config.set("fuzzy-files.ignoredNames", []);
     await main?.whenPrepared();
@@ -353,9 +352,7 @@ describe("fuzzy-files as a file-index consumer", () => {
     try {
       const expected = 0.75 / (3 * Math.sqrt(2));
       assert.equal(main.modifyScore(0.75, item), expected * 2);
-      assert.ok(
-        modifier.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [expected, item])),
-      );
+      globalThis.assertCalledWith(modifier, expected, item);
       item.fPath = "one/two/three/file.js";
       assert.equal(main.modifyScore(0.75, item), (0.75 / (3 * Math.sqrt(4))) * 2);
     } finally {
@@ -477,7 +474,7 @@ describe("fuzzy-files as a file-index consumer", () => {
     await refresh;
     assert.equal(signal.aborted, true);
     assert.equal(main.fileIndex, null);
-    assert.ok(main.finders.size === 0);
+    assert.equal(main.finders.size, 0);
   });
 
   it("refreshes the shared index rather than a cache of its own", async () => {

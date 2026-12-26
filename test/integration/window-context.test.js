@@ -48,10 +48,7 @@ describe("window-local file finders", () => {
     );
     await main.queueIndexChanges(paths, []);
 
-    assert.equal(
-      request.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
-      2,
-    );
+    assert.equal(globalThis.callArgs(request).filter(([type]) => type === "page").length, 2);
     assert.equal(local.snapshot.items === remote.snapshot.items, true);
     assert.equal(local.model.workerPreparation.client, remote.model.workerPreparation.client);
     assert.equal(local.model.model._records, remote.model.model._records);

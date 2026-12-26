@@ -73,42 +73,24 @@ describe("fuzzy-files file action provider ownership", () => {
     stale.dispose();
     await run("open-external");
     await run("show-in-folder");
-    assert.deepEqual(
-      current.openExternal.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
-    assert.deepEqual(
-      current.showInFolder.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(current.openExternal), [[aPath]]);
+    assert.deepEqual(globalThis.callArgs(current.showInFolder), [[aPath]]);
     assert.equal(previous.openExternal.mock.callCount(), 0);
     assert.equal(previous.showInFolder.mock.callCount(), 0);
 
     currentLease.dispose();
     await run("open-external");
     await run("show-in-folder");
-    assert.deepEqual(
-      previous.openExternal.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
-    assert.deepEqual(
-      previous.showInFolder.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(previous.openExternal), [[aPath]]);
+    assert.deepEqual(globalThis.callArgs(previous.showInFolder), [[aPath]]);
     assert.equal(nativeOpen.mock.callCount(), 0);
     assert.equal(nativeReveal.mock.callCount(), 0);
 
     previousLease.dispose();
     await run("open-external");
     await run("show-in-folder");
-    assert.deepEqual(
-      nativeOpen.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
-    assert.deepEqual(
-      nativeReveal.mock.calls.map((call) => call.arguments),
-      [[aPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(nativeOpen), [[aPath]]);
+    assert.deepEqual(globalThis.callArgs(nativeReveal), [[aPath]]);
   });
 
   it("keeps the newest tree provider and falls back through live registrations", async (t) => {
@@ -121,32 +103,23 @@ describe("fuzzy-files file action provider ownership", () => {
 
     stale.dispose();
     await run("reveal-in-tree-view");
-    assert.deepEqual(
-      current.revealPath.mock.calls.map((call) => call.arguments),
-      [[aPath, { show: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(current.revealPath), [[aPath, { show: true }]]);
     assert.equal(previous.revealPath.mock.callCount(), 0);
 
     currentLease.dispose();
     await run("reveal-in-tree-view");
-    assert.deepEqual(
-      previous.revealPath.mock.calls.map((call) => call.arguments),
-      [[aPath, { show: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(previous.revealPath), [[aPath, { show: true }]]);
     assert.equal(warning.mock.callCount(), 0);
 
     previousLease.dispose();
     await run("reveal-in-tree-view");
-    assert.deepEqual(
-      warning.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(warning), [
       [
-        [
-          "tree-view service not available",
-          {
-            detail: "The tree-view package is required for reveal in tree view",
-          },
-        ],
+        "tree-view service not available",
+        {
+          detail: "The tree-view package is required for reveal in tree view",
+        },
       ],
-    );
+    ]);
   });
 });
