@@ -359,6 +359,40 @@ describe("fuzzy-files as a file-index consumer", () => {
     }
   });
 
+  it("applies an index change arriving while the opening rows are rendering", async (t) => {
+    await activate("fuzzy-files:clear-recent");
+    const host = main.ensureFinder();
+    const list = host.getModel();
+    const publish = list.applySourcePublication.bind(list);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.mock.method(
+      list,
+      "applySourcePublication",
+      async (snapshot) => {
+        await publish(snapshot);
+        entered.resolve();
+        await release.promise;
+      },
+      { times: 1 },
+    );
+    const opening = host.show();
+    try {
+      await entered.promise;
+      emit({ removed: [path.join(dir, "alpha.js")] });
+      await main.whenPrepared();
+    } finally {
+      release.resolve();
+      await opening;
+    }
+    await globalThis.conditionPromise(() => !list.isLoading());
+    assert.equal(list.getItemCount(), 2);
+    assert.ok(!list.getItems().some((item) => item.nPath === "alpha.js"));
+    assert.ok(
+      list.getAvailableActions().find(({ command }) => command === "fuzzy-files:open").enabled,
+    );
+  });
+
   it("invalidates registered modifiers only when their state or registration changes", async (t) => {
     await activate();
     const list = main.ensureFinder().getModel();

@@ -31,7 +31,10 @@ describe("File proximity command context", () => {
     const item = document.createElement("div");
     item.tabIndex = 0;
     item.getTitle = () => "Proximity fixture";
-    if (file) item.getPath = () => file;
+    if (file) {
+      item.getPath = () => file;
+      item.getURI = () => item.getPath();
+    }
     items.push(item);
     pane.addItem(item);
     pane.activateItem(item);
@@ -83,6 +86,67 @@ describe("File proximity command context", () => {
     assert.equal(main.finders.get(lumine.workspace.getMainWindow()).opening.item, origin);
   });
 
+  it("discards a directory refresh if the invoking item moves back before publication", async (t) => {
+    const pane = lumine.workspace.getActivePane();
+    const original = path.join(root, "near", "document.pdf");
+    const origin = addItem(pane, original);
+    await lumine.commands.dispatch(origin, "fuzzy-files:toggle");
+    const model = main.selectList;
+    await model.setQuery("alpha");
+    const sync = t.mock.method(main, "syncList");
+    for (const file of [path.join(root, "far", "document.pdf"), original]) {
+      origin.getPath = () => file;
+      lumine.workspace.didChangePaneItemURI(origin, pane);
+    }
+    assert.ok(sync.mock.callCount() > 0);
+    await Promise.all(sync.mock.calls.map(({ result }) => result));
+    assert.equal(model.getQuery(), "alpha");
+    assert.equal(distances(model)[path.join("near", "alpha.txt")], 1);
+    assert.equal(model.getFilteredItems()[0].fPath, path.join("near", "alpha.txt"));
+  });
+
+  it("keeps the previous rows inert through a cancelled reopen and a new snapshot", async (t) => {
+    const origin = addItem(
+      lumine.workspace.getActivePane(),
+      path.join(root, "near", "document.pdf"),
+    );
+    await lumine.commands.dispatch(origin, "fuzzy-files:toggle");
+    const host = main.selectListHost;
+    const model = host.getModel();
+    const old = model.getSelectedItem();
+    host.hide();
+    emit({ added: [], removed: [old.aPath], indexing: false });
+    await main.whenPrepared();
+    const trash = t.mock.method(lumine.shell, "trashItem", async () => {});
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const snapshot = main.fileIndex.snapshot.bind(main.fileIndex);
+    const read = t.mock.method(main.fileIndex, "snapshot", async (...args) => {
+      started.resolve();
+      await resume.promise;
+      return snapshot(...args);
+    });
+    const opening = host.show();
+    try {
+      await started.promise;
+      assert.equal(model.getSelectedItem(), old);
+      assert.equal((await model.runAction("fuzzy-files:trash")).status, "disabled");
+      assert.equal(trash.mock.callCount(), 0);
+      assert.ok(host.isVisible());
+      host.hide();
+      read.mock.restore();
+      await host.show();
+    } finally {
+      resume.resolve();
+      await opening;
+    }
+    assert.equal(model.getItemCount(), 1);
+    assert.notEqual(model.getSelectedItem().aPath, old.aPath);
+    assert.ok(
+      model.getAvailableActions().find(({ command }) => command === "fuzzy-files:trash").enabled,
+    );
+  });
+
   it("refreshes proximity after the invoking item moves and clears caches on index changes", async () => {
     const origin = addItem(
       lumine.workspace.getActivePane(),
@@ -105,5 +169,30 @@ describe("File proximity command context", () => {
       record.snapshot.items[0],
       current.items.find((item) => item.fPath === path.join("far", "alpha.txt")),
     );
+  });
+
+  it("refreshes a suspended finder only when its index changed", async (t) => {
+    const origin = addItem(lumine.workspace.getActivePane(), path.join(root, "near", "doc.pdf"));
+    await lumine.commands.dispatch(origin, "fuzzy-files:toggle");
+    const model = main.selectList;
+    await model.setQuery("alpha");
+    const reload = t.mock.method(model, "reload");
+    const step = lumine.workspace.addInputDialog({});
+    try {
+      await step.show({ crumb: "Actions" });
+      assert.ok(lumine.workspace.popModal());
+      assert.equal(reload.mock.callCount(), 0);
+      await step.show({ crumb: "Actions" });
+      emit({ added: [], removed: [path.join(root, "near", "alpha.txt")], indexing: false });
+      await main.whenPrepared();
+      assert.ok(lumine.workspace.popModal());
+      assert.equal(reload.mock.callCount(), 1);
+      await reload.mock.calls[0].result;
+      assert.equal(model.getQuery(), "alpha");
+      assert.equal(model.getItemCount(), 1);
+      assert.equal(model.getSelectedItem().fPath, path.join("far", "alpha.txt"));
+    } finally {
+      await step.destroy();
+    }
   });
 });
