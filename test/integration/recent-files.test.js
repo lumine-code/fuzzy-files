@@ -3,14 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable } = require("lumine");
-const temp = require("@lumine-code/fs-temp").track();
 
 describe("fuzzy-files recent files", () => {
   let dir, main, workspaceElement, leases;
 
   beforeEach(async () => {
     leases = new CompositeDisposable();
-    dir = fs.realpathSync.native(temp.mkdirSync("fuzzy-files-recent-"));
+    dir = fs.realpathSync.native(globalThis.createTempDirectory("fuzzy-files-recent-"));
     for (const name of ["alpha.txt", "beta.txt", "gamma.txt"]) {
       fs.writeFileSync(path.join(dir, name), `${name}\n`);
     }

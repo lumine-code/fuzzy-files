@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable, WindowContributionRegistry } = require("lumine");
-const temp = require("@lumine-code/fs-temp").track();
 
 // What this package owns is the derivation on top of the project's file index:
 // which paths become items, what those items look like, and what the list shows.
@@ -48,7 +47,7 @@ describe("fuzzy-files as a file-index consumer", () => {
   };
 
   beforeEach((t) => {
-    dir = fs.realpathSync.native(temp.mkdirSync("fuzzy-files-index-"));
+    dir = fs.realpathSync.native(globalThis.createTempDirectory("fuzzy-files-index-"));
     lumine.project.setPaths([dir]);
     workspaceElement = lumine.views.getView(lumine.workspace);
     globalThis.attachToDOM(workspaceElement);
