@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("fuzzy-files", () => {
@@ -10,13 +12,15 @@ describe("fuzzy-files", () => {
     await lumine.packages.activatePackage("language-text");
     lumine.config.set("fuzzy-files.ignoredNames", ["tests"]);
     lumine.config.set("core.excludeVcsIgnoredPaths", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
-    lumine.project.setPaths([path.join(__dirname, "fixtures")]);
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    lumine.project.setPaths([path.join(__dirname, "../../spec", "fixtures")]);
 
     await lumine.packages.activatePackage("language-javascript");
     const pack = await lumine.packages.activatePackage("fuzzy-files");
     main = pack.mainModule;
-    editor = await lumine.workspace.open(path.join(__dirname, "fixtures", "tests", "test-file.js"));
+    editor = await lumine.workspace.open(
+      path.join(__dirname, "../../spec", "fixtures", "tests", "test-file.js"),
+    );
     provider = pack.mainModule.provideAutocomplete();
     projectDirectory = lumine.project.getDirectories()[0];
     // The provider takes no interest in the file index until a request lands in
@@ -55,32 +59,36 @@ describe("fuzzy-files", () => {
   }
 
   it("implements the Lumine autocomplete provider contract", () => {
-    expect(provider.scopeSelector).toBe("*");
-    expect(provider.selector).toBeUndefined();
+    assert.equal(provider.scopeSelector, "*");
+    assert.equal(provider.selector, undefined);
   });
 
-  it("rejects oversized line context before reading source or consulting the index", async () => {
+  it("rejects oversized line context before reading source or consulting the index", async (t) => {
     editor.setText("x".repeat(65537) + " './somedir/");
     editor.setCursorBufferPosition([0, Infinity]);
-    const read = spyOn(editor, "getTextInRange").and.throwError("unbounded path context");
-    const index = spyOn(main, "observeIndex").and.callThrough();
+    const originalGetTextInRange = editor.getTextInRange;
+    const read = t.mock.method(editor, "getTextInRange", () => {
+      throw new Error("unbounded path context");
+    });
+    const index = t.mock.method(main, "observeIndex");
     try {
-      expect(
+      assert.deepEqual(
         await provider.getSuggestions({
           editor,
           bufferPosition: editor.getCursorBufferPosition(),
           scopeDescriptor: { getScopesArray: () => ["source.js"] },
           prefix: "",
         }),
-      ).toEqual([]);
-      expect(read).not.toHaveBeenCalled();
-      expect(index).not.toHaveBeenCalled();
+        [],
+      );
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(index.mock.callCount(), 0);
     } finally {
-      read.and.callThrough();
+      read.mock.mockImplementation(originalGetTextInRange);
     }
   });
 
-  it("reads complete context only once across matching scopes and honors its configured budget", async () => {
+  it("reads complete context only once across matching scopes and honors its configured budget", async (t) => {
     editor.setText("const item = require('./somedir/");
     editor.setCursorBufferPosition([0, Infinity]);
     const request = {
@@ -89,61 +97,74 @@ describe("fuzzy-files", () => {
       scopeDescriptor: { getScopesArray: () => ["source.js"] },
       prefix: "",
     };
-    const read = spyOn(editor, "getTextInRange").and.callThrough();
+    const read = t.mock.method(editor, "getTextInRange");
     await provider.getSuggestions(request);
-    expect(read).toHaveBeenCalledTimes(1);
-    read.calls.reset();
+    assert.equal(read.mock.callCount(), 1);
+    read.mock.resetCalls();
     lumine.config.set("fuzzy-files.pathCompletion.maximumContextLength", 10);
-    expect(await provider.getSuggestions(request)).toEqual([]);
-    expect(read).not.toHaveBeenCalled();
+    assert.deepEqual(await provider.getSuggestions(request), []);
+    assert.equal(read.mock.callCount(), 0);
   });
 
   it("reads the same filtered project files as the finder", () => {
     const files = lumine.project.getFilePathsForRoot(projectDirectory);
-    expect(files.some((filePath) => filePath.endsWith(path.join("somedir", "testfile.js")))).toBe(
+    assert.equal(
+      files.some((filePath) => filePath.endsWith(path.join("somedir", "testfile.js"))),
       true,
     );
     // The index holds everything core policy allows, including the `tests`
     // directory this package excludes from both the finder and suggestions.
-    expect(files.some((filePath) => filePath.includes(`${path.sep}tests${path.sep}`))).toBe(true);
-    expect(lumine.project.isIndexing()).toBe(false);
+    assert.equal(
+      files.some((filePath) => filePath.includes(`${path.sep}tests${path.sep}`)),
+      true,
+    );
+    assert.equal(lumine.project.isIndexing(), false);
   });
 
   it("suggests every matching file type in an import context", async () => {
     const suggestions = await suggestionsFor("require('test");
-    expect(suggestions.map(({ displayText }) => displayText)).toEqual([
-      "somedir/testfile.js",
-      "somedir/testdir/uninteresting.css",
-      "somedir/testdir/nested-test-file.js",
-    ]);
+    assert.deepEqual(
+      suggestions.map(({ displayText }) => displayText),
+      [
+        "somedir/testfile.js",
+        "somedir/testdir/uninteresting.css",
+        "somedir/testdir/nested-test-file.js",
+      ],
+    );
   });
 
   it("inserts relative paths without JavaScript extensions", async () => {
     const suggestions = await suggestionsFor("require('testfile");
-    expect(suggestions[0].text).toBe("../somedir/testfile");
-    expect(suggestions[0].replacementPrefix).toBe("testfile");
+    assert.equal(suggestions[0].text, "../somedir/testfile");
+    assert.equal(suggestions[0].replacementPrefix, "testfile");
   });
 
   it("narrows suggestions inside an explicitly typed directory", async () => {
     const suggestions = await suggestionsFor("require('../somedir/test");
-    expect(suggestions.map(({ displayText }) => displayText)).toContain("testfile.js");
-    expect(suggestions.every(({ text }) => text.startsWith("../somedir/"))).toBe(true);
+    assert.ok(suggestions.map(({ displayText }) => displayText).includes("testfile.js"));
+    assert.equal(
+      suggestions.every(({ text }) => text.startsWith("../somedir/")),
+      true,
+    );
   });
 
   it("excludes its own ignored names from suggestions", async () => {
     const suggestions = await suggestionsFor("require('test");
     // The fixture lives under `tests/`, which `ignoredNames` names — the file
     // is in the index but must not be offered.
-    expect(suggestions.every(({ displayText }) => !displayText.includes("tests/"))).toBe(true);
+    assert.equal(
+      suggestions.every(({ displayText }) => !displayText.includes("tests/")),
+      true,
+    );
   });
 
-  it("rebuilds the shared file list when ignored names change", async () => {
-    spyOn(lumine.project, "refreshFilePaths").and.callThrough();
+  it("rebuilds the shared file list when ignored names change", async (t) => {
+    t.mock.method(lumine.project, "refreshFilePaths");
     lumine.config.set("fuzzy-files.ignoredNames", []);
 
     const suggestions = await suggestionsFor("require('test");
-    expect(suggestions.map(({ displayText }) => displayText)).toContain("tests/test-file.js");
-    expect(lumine.project.refreshFilePaths).not.toHaveBeenCalled();
+    assert.ok(suggestions.map(({ displayText }) => displayText).includes("tests/test-file.js"));
+    assert.equal(lumine.project.refreshFilePaths.mock.callCount(), 0);
   });
 
   describe("the path-syntax trigger", () => {
@@ -151,7 +172,7 @@ describe("fuzzy-files", () => {
     // rather than only inside a language's import statement.
     it("completes a relative path written in a comment", async () => {
       const suggestions = await suggestionsFor("// see ../somedir/testf");
-      expect(suggestions.map(({ text }) => text)).toContain("../somedir/testfile.js");
+      assert.ok(suggestions.map(({ text }) => text).includes("../somedir/testfile.js"));
     });
 
     it("keeps the extension a language scope would have stripped", async () => {
@@ -159,8 +180,8 @@ describe("fuzzy-files", () => {
       // does not want it; prose does.
       const inComment = await suggestionsFor("// ../somedir/testf");
       const inImport = await suggestionsFor("require('../somedir/testf");
-      expect(inComment[0].text).toBe("../somedir/testfile.js");
-      expect(inImport[0].text).toBe("../somedir/testfile");
+      assert.equal(inComment[0].text, "../somedir/testfile.js");
+      assert.equal(inImport[0].text, "../somedir/testfile");
     });
 
     it("does not offer a file twice when a language scope also matches", async () => {
@@ -168,23 +189,26 @@ describe("fuzzy-files", () => {
       const texts = suggestions.map(({ text }) => text);
       // `require('../` satisfies both the JavaScript scope and the generic
       // trigger, and the results are flattened together.
-      expect(new Set(texts).size).toBe(texts.length);
+      assert.equal(new Set(texts).size, texts.length);
     });
 
     it("takes the last path on the line, not the first", async () => {
       // An earlier path must not extend the replacement range of the active one.
       const suggestions = await suggestionsFor("// ./a.js and ../somedir/testf");
-      expect(suggestions.map(({ text }) => text)).toContain("../somedir/testfile.js");
+      assert.ok(suggestions.map(({ text }) => text).includes("../somedir/testfile.js"));
     });
 
     it("completes quoted paths containing spaces and closing brackets", async () => {
       const prefix = "../somedir/spaced dir [draft]/report ] f";
       for (const quote of ["'", '"', "`"]) {
         const suggestions = await suggestionsFor(`// ${quote}${prefix}`);
-        expect(suggestions.map(({ text }) => text)).toContain(
-          "../somedir/spaced dir [draft]/report ] final.js",
+        assert.ok(
+          suggestions
+            .map(({ text }) => text)
+            .includes("../somedir/spaced dir [draft]/report ] final.js"),
         );
-        expect(suggestions.every(({ replacementPrefix }) => replacementPrefix === prefix)).toBe(
+        assert.equal(
+          suggestions.every(({ replacementPrefix }) => replacementPrefix === prefix),
           true,
         );
       }
@@ -193,47 +217,51 @@ describe("fuzzy-files", () => {
     it("keeps language insertion rules for paths containing spaces and brackets", async () => {
       const prefix = "../somedir/spaced dir [draft]/report ] f";
       const suggestions = await suggestionsFor(`require('${prefix}`);
-      expect(suggestions.map(({ text }) => text)).toEqual([
-        "../somedir/spaced dir [draft]/report ] final",
-      ]);
-      expect(suggestions[0].replacementPrefix).toBe(prefix);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/spaced dir [draft]/report ] final"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, prefix);
     });
 
     it("completes at a caret before an existing closing quote", async () => {
       const prefix = "../somedir/spaced dir [draft]/report ] f";
       const line = `const file = "${prefix}";`;
       const suggestions = await suggestionsFor(line, [0, line.length - 2]);
-      expect(suggestions.map(({ text }) => text)).toEqual([
-        "../somedir/spaced dir [draft]/report ] final.js",
-      ]);
-      expect(suggestions[0].replacementPrefix).toBe(prefix);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/spaced dir [draft]/report ] final.js"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, prefix);
     });
 
     it("completes a bare filename containing a closing bracket", async () => {
       const suggestions = await suggestionsFor("// ../somedir/closing]");
-      expect(suggestions.map(({ text }) => text)).toContain("../somedir/closing].js");
-      expect(suggestions[0].replacementPrefix).toBe("../somedir/closing]");
+      assert.ok(suggestions.map(({ text }) => text).includes("../somedir/closing].js"));
+      assert.equal(suggestions[0].replacementPrefix, "../somedir/closing]");
     });
 
     it("keeps balanced brackets inside bare filenames", async () => {
       const suggestions = await suggestionsFor("// ../somedir/balanced[final]");
-      expect(suggestions.map(({ text }) => text)).toContain("../somedir/balanced[final].js");
+      assert.ok(suggestions.map(({ text }) => text).includes("../somedir/balanced[final].js"));
     });
 
     it("completes bare paths with spaces only as literal filename prefixes", async () => {
       const suggestions = await suggestionsFor("// ../somedir/spaced dir [draft]/report ] f");
-      expect(suggestions.map(({ text }) => text)).toEqual([
-        "../somedir/spaced dir [draft]/report ] final.js",
-      ]);
-      expect(await suggestionsFor("// ../somedir/spaced dir [draft]/r ] f")).toEqual([]);
-      expect(await suggestionsFor("// ../somedir/testfile.js and more text")).toEqual([]);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/spaced dir [draft]/report ] final.js"],
+      );
+      assert.deepEqual(await suggestionsFor("// ../somedir/spaced dir [draft]/r ] f"), []);
+      assert.deepEqual(await suggestionsFor("// ../somedir/testfile.js and more text"), []);
     });
 
     it("stays inside the explicitly typed directory even when its name contains spaces", async () => {
       const suggestions = await suggestionsFor("// '../somedir/spaced dir [draft]/");
-      expect(suggestions.map(({ text }) => text)).toEqual([
-        "../somedir/spaced dir [draft]/report ] final.js",
-      ]);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/spaced dir [draft]/report ] final.js"],
+      );
     });
 
     it("stops after a matching surrounding bracket closes the bare path", async () => {
@@ -243,7 +271,7 @@ describe("fuzzy-files", () => {
         ["{", "}"],
         ["<", ">"],
       ]) {
-        expect(await suggestionsFor(`// ${open}../somedir/testf${close}`)).toEqual([]);
+        assert.deepEqual(await suggestionsFor(`// ${open}../somedir/testf${close}`), []);
       }
     });
 
@@ -256,24 +284,28 @@ describe("fuzzy-files", () => {
         "require('../somedir/testf')",
         "require('../somedir/testf');",
       ]) {
-        expect(await suggestionsFor(line)).toEqual([]);
+        assert.deepEqual(await suggestionsFor(line), []);
       }
     });
 
     it("takes the latest open path after a closed quoted path", async () => {
       const prefix = "../somedir/spaced dir [draft]/report ] f";
       const suggestions = await suggestionsFor(`// '../somedir/closing].js' and '${prefix}`);
-      expect(suggestions.map(({ text }) => text)).toEqual([
-        "../somedir/spaced dir [draft]/report ] final.js",
-      ]);
-      expect(suggestions[0].replacementPrefix).toBe(prefix);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/spaced dir [draft]/report ] final.js"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, prefix);
     });
 
     it("uses the generic extension policy after a closed import", async () => {
       const suggestions = await suggestionsFor("require('../somedir/closing]'); ../somedir/testf");
-      expect(suggestions[0].text).toBe("../somedir/testfile.js");
-      expect(suggestions.every(({ text }) => text.endsWith(".js"))).toBe(true);
-      expect(suggestions[0].replacementPrefix).toBe("../somedir/testf");
+      assert.equal(suggestions[0].text, "../somedir/testfile.js");
+      assert.equal(
+        suggestions.every(({ text }) => text.endsWith(".js")),
+        true,
+      );
+      assert.equal(suggestions[0].replacementPrefix, "../somedir/testf");
     });
 
     it("takes the latest open import on a line", async () => {
@@ -282,58 +314,72 @@ describe("fuzzy-files", () => {
         "import old from '../somedir/closing]'; require('../somedir/testf",
       ]) {
         const suggestions = await suggestionsFor(line);
-        expect(suggestions[0].text).toBe("../somedir/testfile");
-        expect(suggestions.every(({ text }) => !text.endsWith(".js"))).toBe(true);
-        expect(suggestions[0].replacementPrefix).toBe("../somedir/testf");
+        assert.equal(suggestions[0].text, "../somedir/testfile");
+        assert.equal(
+          suggestions.every(({ text }) => !text.endsWith(".js")),
+          true,
+        );
+        assert.equal(suggestions[0].replacementPrefix, "../somedir/testf");
       }
     });
 
     it("recognizes parent-directory backslashes and normalizes the inserted path", async () => {
       const prefix = "..\\somedir\\testf";
       const suggestions = await suggestionsFor(`// ${prefix}`);
-      expect(suggestions[0].text).toBe("../somedir/testfile.js");
-      expect(suggestions.every(({ text }) => text.startsWith("../somedir/"))).toBe(true);
-      expect(suggestions[0].replacementPrefix).toBe(prefix);
+      assert.equal(suggestions[0].text, "../somedir/testfile.js");
+      assert.equal(
+        suggestions.every(({ text }) => text.startsWith("../somedir/")),
+        true,
+      );
+      assert.equal(suggestions[0].replacementPrefix, prefix);
     });
 
     it("recognizes current-directory backslashes on every platform", async () => {
       editor = await lumine.workspace.open(
-        path.join(__dirname, "fixtures", "somedir", "testfile.js"),
+        path.join(__dirname, "../../spec", "fixtures", "somedir", "testfile.js"),
       );
       const suggestions = await suggestionsFor("// .\\testf");
-      expect(suggestions[0].text).toBe("./testfile.js");
-      expect(suggestions.every(({ text }) => text.startsWith("./"))).toBe(true);
-      expect(suggestions[0].replacementPrefix).toBe(".\\testf");
+      assert.equal(suggestions[0].text, "./testfile.js");
+      assert.equal(
+        suggestions.every(({ text }) => text.startsWith("./")),
+        true,
+      );
+      assert.equal(suggestions[0].replacementPrefix, ".\\testf");
     });
 
     it("matches backslash import queries when inserted slashes are not normalized", async () => {
       lumine.config.set("fuzzy-files.pathCompletion.normalizeSlashes", false);
       const prefix = "somedir\\test";
       const suggestions = await suggestionsFor(`require('${prefix}`);
-      expect(suggestions[0].displayText).toBe(path.join("somedir", "testfile.js"));
-      expect(suggestions[0].text).toBe(
+      assert.equal(suggestions[0].displayText, path.join("somedir", "testfile.js"));
+      assert.equal(
+        suggestions[0].text,
         path.join("..", "somedir", "testfile").replaceAll("\\", "\\\\"),
       );
-      expect(suggestions[0].replacementPrefix).toBe(prefix);
+      assert.equal(suggestions[0].replacementPrefix, prefix);
     });
 
     it("offers nothing once the path leaves the project root", async () => {
       const suggestions = await suggestionsFor("// ../../../../../");
-      expect(suggestions).toEqual([]);
+      assert.deepEqual(suggestions, []);
     });
 
-    it("allows child directories whose names begin with two dots", async () => {
+    it("allows child directories whose names begin with two dots", async (t) => {
       const filePath = path.join(projectDirectory.getPath(), "..assets", "asset.js");
-      spyOn(lumine.project, "getFilePaths").and.returnValue([filePath]);
+      const getFilePathsResult = [filePath];
+      t.mock.method(lumine.project, "getFilePaths", () => getFilePathsResult);
       main.rebuildItems();
       const suggestions = await suggestionsFor("// ../..assets/as");
-      expect(suggestions.map(({ text }) => text)).toEqual(["../..assets/asset.js"]);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../..assets/asset.js"],
+      );
     });
 
     it("stays quiet on text that merely contains a dot or an at-sign", async () => {
-      expect(await suggestionsFor("// version 3.5 released")).toEqual([]);
-      expect(await suggestionsFor("// mail someone@example.com")).toEqual([]);
-      expect(await suggestionsFor(" * @param {String} value")).toEqual([]);
+      assert.deepEqual(await suggestionsFor("// version 3.5 released"), []);
+      assert.deepEqual(await suggestionsFor("// mail someone@example.com"), []);
+      assert.deepEqual(await suggestionsFor(" * @param {String} value"), []);
     });
 
     it("outranks a language server's completions", () => {
@@ -343,27 +389,31 @@ describe("fuzzy-files", () => {
       // ahead of the paths and bury them, which is why this sits above the 2 an
       // LSP provider reports. Safe because this provider answers with nothing
       // at all unless a path prefix matched.
-      expect(provider.suggestionPriority).toBeGreaterThan(2);
+      assert.ok(provider.suggestionPriority > 2);
     });
   });
 
   describe("built-in scope syntax", () => {
-    beforeEach(() => {
+    beforeEach((t) => {
       const rootPath = projectDirectory.getPath();
-      spyOn(lumine.project, "getFilePaths").and.returnValue([
+      const getFilePathsResult2 = [
         path.join(rootPath, "somedir", "matching.js"),
         path.join(rootPath, "somedir", "style.css"),
         path.join(rootPath, "somedir", "image.png"),
         path.join(rootPath, "somedir", "header.hpp"),
-      ]);
+      ];
+      t.mock.method(lumine.project, "getFilePaths", () => getFilePathsResult2);
       main.rebuildItems();
     });
 
     it("accepts whitespace around require and dynamic import parentheses", async () => {
       for (const line of ["require ( 'matching", "import ( 'matching"]) {
         const suggestions = await suggestionsFor(line);
-        expect(suggestions.map(({ text }) => text)).toEqual(["../somedir/matching"]);
-        expect(suggestions[0].replacementPrefix).toBe("matching");
+        assert.deepEqual(
+          suggestions.map(({ text }) => text),
+          ["../somedir/matching"],
+        );
+        assert.equal(suggestions[0].replacementPrefix, "matching");
       }
     });
 
@@ -371,8 +421,11 @@ describe("fuzzy-files", () => {
       lumine.config.set("fuzzy-files.pathCompletion.enableHtmlSupport", true);
       for (const line of ['<img src = "matching', "<a href = 'matching"]) {
         const suggestions = await suggestionsFor(line, [0, Infinity], ["text.html.basic"]);
-        expect(suggestions.map(({ text }) => text)).toEqual(["../somedir/matching.js"]);
-        expect(suggestions[0].replacementPrefix).toBe("matching");
+        assert.deepEqual(
+          suggestions.map(({ text }) => text),
+          ["../somedir/matching.js"],
+        );
+        assert.equal(suggestions[0].replacementPrefix, "matching");
       }
     });
 
@@ -383,27 +436,36 @@ describe("fuzzy-files", () => {
         [0, Infinity],
         ["text.html.basic"],
       );
-      expect(suggestions).toEqual([]);
+      assert.deepEqual(suggestions, []);
     });
 
     it("accepts whitespace before a quoted CSS URL and keeps its image extension", async () => {
       editor = await lumine.workspace.open(
-        path.join(__dirname, "fixtures", "somedir", "testfile.js"),
+        path.join(__dirname, "../../spec", "fixtures", "somedir", "testfile.js"),
       );
       const suggestions = await suggestionsFor(
         "background: url( './im",
         [0, Infinity],
         ["source.css"],
       );
-      expect(suggestions.map(({ text }) => text)).toEqual(["./image.png"]);
-      expect(suggestions[0].replacementPrefix).toBe("./im");
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["./image.png"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, "./im");
     });
 
     it("completes angle-bracket includes only while the include remains open", async () => {
       const suggestions = await suggestionsFor("#include <header", [0, Infinity], ["source.cpp"]);
-      expect(suggestions.map(({ text }) => text)).toEqual(["../somedir/header.hpp"]);
-      expect(suggestions[0].replacementPrefix).toBe("header");
-      expect(await suggestionsFor("#include <header>", [0, Infinity], ["source.cpp"])).toEqual([]);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["../somedir/header.hpp"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, "header");
+      assert.deepEqual(
+        await suggestionsFor("#include <header>", [0, Infinity], ["source.cpp"]),
+        [],
+      );
     });
   });
 
@@ -423,12 +485,15 @@ describe("fuzzy-files", () => {
 
     it("validates the latest suffix without losing custom insertion settings", async () => {
       const suggestions = await suggestionsFor("asset('closing]'); asset('balanced[fi");
-      expect(suggestions.map(({ text }) => text)).toEqual(["somedir/balanced[final].asset"]);
-      expect(suggestions[0].replacementPrefix).toBe("balanced[fi");
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        ["somedir/balanced[final].asset"],
+      );
+      assert.equal(suggestions[0].replacementPrefix, "balanced[fi");
     });
 
     it("rejects a closed custom scope", async () => {
-      expect(await suggestionsFor("asset('balanced[fi')")).toEqual([]);
+      assert.deepEqual(await suggestionsFor("asset('balanced[fi')"), []);
     });
   });
 });

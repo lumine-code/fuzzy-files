@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable, WindowContributionRegistry } = require("lumine");
@@ -11,19 +14,20 @@ const temp = require("@lumine-code/fs-temp").track();
 describe("fuzzy-files as a file-index consumer", () => {
   let dir, main, workspaceElement, emit, indexed;
 
-  const stubIndex = () => {
+  const stubIndex = (t) => {
     indexed = [];
     let callback = null;
     let indexing = false;
 
-    spyOn(lumine.project, "observeFilePaths").and.callFake((fn) => {
+    t.mock.method(lumine.project, "observeFilePaths", (fn) => {
       callback = fn;
       fn({ added: indexed.slice(), removed: [], indexing });
       return { dispose: () => (callback = null) };
     });
-    spyOn(lumine.project, "getFilePaths").and.callFake(() => indexed.slice());
-    spyOn(lumine.project, "isIndexing").and.callFake(() => indexing);
-    spyOn(lumine.project, "refreshFilePaths").and.returnValue(Promise.resolve());
+    t.mock.method(lumine.project, "getFilePaths", () => indexed.slice());
+    t.mock.method(lumine.project, "isIndexing", () => indexing);
+    const refreshFilePathsResult = Promise.resolve();
+    t.mock.method(lumine.project, "refreshFilePaths", () => refreshFilePathsResult);
 
     emit = ({ added = [], removed = [], indexing: next = false }) => {
       indexing = next;
@@ -44,13 +48,13 @@ describe("fuzzy-files as a file-index consumer", () => {
     return main;
   };
 
-  beforeEach(() => {
+  beforeEach((t) => {
     dir = fs.realpathSync.native(temp.mkdirSync("fuzzy-files-index-"));
     lumine.project.setPaths([dir]);
     workspaceElement = lumine.views.getView(lumine.workspace);
-    jasmine.attachToDOM(workspaceElement);
+    globalThis.attachToDOM(workspaceElement);
 
-    const seed = stubIndex();
+    const seed = stubIndex(t);
     seed([
       path.join(dir, "beta.js"),
       path.join(dir, "alpha.js"),
@@ -66,17 +70,16 @@ describe("fuzzy-files as a file-index consumer", () => {
     await activate("fuzzy-files:clear-recent");
     // Activation alone must not build the project's index, or every window pays
     // for a crawl whether or not anyone opens the finder.
-    expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
 
     await lumine.commands.dispatch(workspaceElement, "fuzzy-files:toggle");
-    expect(lumine.project.observeFilePaths).toHaveBeenCalled();
+    assert.ok(lumine.project.observeFilePaths.mock.callCount() > 0);
   });
 
   describe("index status tiles", () => {
     let registrations;
 
     beforeEach(() => {
-      jasmine.useRealClock();
       registrations = new CompositeDisposable();
     });
 
@@ -125,25 +128,25 @@ describe("fuzzy-files as a file-index consumer", () => {
       provide(service);
       await activate("fuzzy-files:clear-recent");
       const local = lumine.workspace.getMainWindow();
-      expect(tiles.get(local).size).toBe(0);
-      expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+      assert.ok(tiles.get(local).size === 0);
+      assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
 
       emit({ indexing: true });
       main.observeIndex();
-      expect([...tiles.get(local)][0].ownerDocument).toBe(local.getDocument());
+      assert.equal([...tiles.get(local)][0].ownerDocument, local.getDocument());
       const detached = await lumine.workspace.openEditorWindow({ show: false });
-      expect([...tiles.get(detached)][0].ownerDocument).toBe(detached.getDocument());
+      assert.equal([...tiles.get(detached)][0].ownerDocument, detached.getDocument());
 
       emit({ indexing: false });
-      expect(tiles.get(local).size).toBe(0);
-      expect(tiles.get(detached).size).toBe(0);
+      assert.ok(tiles.get(local).size === 0);
+      assert.ok(tiles.get(detached).size === 0);
 
       emit({ indexing: true });
       await lumine.workspace.releaseEditorWindow(detached);
-      expect(tiles.get(detached).size).toBe(0);
-      expect(tiles.get(local).size).toBe(1);
+      assert.ok(tiles.get(detached).size === 0);
+      assert.equal(tiles.get(local).size, 1);
       await lumine.packages.deactivatePackage("fuzzy-files");
-      expect(tiles.get(local).size).toBe(0);
+      assert.ok(tiles.get(local).size === 0);
     });
 
     it("preserves duplicate leases and restores the previous window's status bar", async () => {
@@ -159,18 +162,18 @@ describe("fuzzy-files as a file-index consumer", () => {
 
       first.dispose();
       duplicate.dispose();
-      expect([...previous.tiles.get(local)]).toEqual([originalTile]);
+      assert.deepEqual([...previous.tiles.get(local)], [originalTile]);
 
       const current = statusBars();
       const replacement = provide(current.service);
-      expect(previous.tiles.get(local).size).toBe(0);
-      expect(current.tiles.get(local).size).toBe(1);
+      assert.ok(previous.tiles.get(local).size === 0);
+      assert.equal(current.tiles.get(local).size, 1);
 
       replacement.dispose();
-      expect(current.tiles.get(local).size).toBe(0);
-      expect(previous.tiles.get(local).size).toBe(1);
+      assert.ok(current.tiles.get(local).size === 0);
+      assert.equal(previous.tiles.get(local).size, 1);
       surviving.dispose();
-      expect(previous.tiles.get(local).size).toBe(0);
+      assert.ok(previous.tiles.get(local).size === 0);
     });
   });
 
@@ -179,7 +182,7 @@ describe("fuzzy-files as a file-index consumer", () => {
     lumine.workspace.onDidChangePaneItemURI = undefined;
     try {
       await activate();
-      expect(main.itemsByPath.size).toBe(3);
+      assert.equal(main.itemsByPath.size, 3);
     } finally {
       lumine.workspace.onDidChangePaneItemURI = subscribe;
     }
@@ -189,68 +192,67 @@ describe("fuzzy-files as a file-index consumer", () => {
     await activate("fuzzy-files:clear-recent");
     lumine.config.set("fuzzy-files.ignoredNames", ["*.log"]);
     await main?.whenPrepared();
-    expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
-    expect(lumine.project.getFilePaths).not.toHaveBeenCalled();
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
+    assert.equal(lumine.project.getFilePaths.mock.callCount(), 0);
   });
 
   it("derives an item for every indexed path", async () => {
     await activate();
     const item = main.itemsByPath.get(path.join(dir, "sub", "gamma.js"));
-    expect(item.pPath).toBe(dir);
-    expect(item.fPath).toBe(path.join("sub", "gamma.js"));
-    expect(item.aPath).toBe(path.join(dir, "sub", "gamma.js"));
-    expect(item.nPath).toBe("gamma.js");
+    assert.equal(item.pPath, dir);
+    assert.equal(item.fPath, path.join("sub", "gamma.js"));
+    assert.equal(item.aPath, path.join(dir, "sub", "gamma.js"));
+    assert.equal(item.nPath, "gamma.js");
   });
 
   it("lists paths in order with an empty query", async () => {
     await activate();
     await main.materialize();
-    expect(main.selectList.getPlaceholderText()).toBe("");
-    expect(main.selectList.getQuery()).toBe("");
+    assert.equal(main.selectList.getPlaceholderText(), "");
+    assert.equal(main.selectList.getQuery(), "");
     // The index is unsorted, and this is the only place the order shows: the
     // first page of an unqueried list is otherwise arbitrary and reshuffles on
     // every crawl.
-    expect(main.items.map((item) => item.fPath)).toEqual([
-      "alpha.js",
-      "beta.js",
-      path.join("sub", "gamma.js"),
-    ]);
+    assert.deepEqual(
+      main.items.map((item) => item.fPath),
+      ["alpha.js", "beta.js", path.join("sub", "gamma.js")],
+    );
   });
 
   it("applies its own ignored names and not core's", async () => {
     await activate();
     lumine.config.set("fuzzy-files.ignoredNames", ["*.js"]);
     await main?.whenPrepared();
-    expect(main.itemsByPath.size).toBe(0);
+    assert.ok(main.itemsByPath.size === 0);
 
     lumine.config.set("fuzzy-files.ignoredNames", []);
     await main?.whenPrepared();
-    expect(main.itemsByPath.size).toBe(3);
+    assert.equal(main.itemsByPath.size, 3);
 
     // `core.ignoredNames` is the index's policy: whatever it excludes never
     // arrives, and re-applying it here with different matcher semantics could
     // hide a path the setting does not name.
     lumine.config.set("core.ignoredNames", ["*.js"]);
-    expect(main.itemsByPath.size).toBe(3);
+    assert.equal(main.itemsByPath.size, 3);
   });
 
   it("uses ignored-name directory semantics for descendants", async () => {
     await activate();
     lumine.config.set("fuzzy-files.ignoredNames", ["sub"]);
     await main?.whenPrepared();
-    expect(main.itemsByPath.has(path.join(dir, "sub", "gamma.js"))).toBe(false);
-    expect(main.itemsByPath.size).toBe(2);
+    assert.equal(main.itemsByPath.has(path.join(dir, "sub", "gamma.js")), false);
+    assert.equal(main.itemsByPath.size, 2);
   });
 
   it("adds and drops items as the index reports them", async () => {
     await activate();
     emit({ added: [path.join(dir, "delta.js")] });
     await main.whenPrepared();
-    expect(main.itemsByPath.has(path.join(dir, "delta.js"))).toBe(true);
+    assert.equal(main.itemsByPath.has(path.join(dir, "delta.js")), true);
 
     emit({ removed: [path.join(dir, "alpha.js")] });
     await main.whenPrepared();
-    expect(main.itemsByPath.has(path.join(dir, "alpha.js"))).toBe(false);
+    assert.equal(main.itemsByPath.has(path.join(dir, "alpha.js")), false);
   });
 
   it("filters a path the index adds but this package excludes", async () => {
@@ -259,14 +261,14 @@ describe("fuzzy-files as a file-index consumer", () => {
     await main?.whenPrepared();
     emit({ added: [path.join(dir, "noisy.log")] });
     await main.whenPrepared();
-    expect(main.itemsByPath.has(path.join(dir, "noisy.log"))).toBe(false);
+    assert.equal(main.itemsByPath.has(path.join(dir, "noisy.log")), false);
   });
 
   it("counts what it lists, not what the index holds", async () => {
     await activate();
     lumine.config.set("fuzzy-files.ignoredNames", ["alpha.js"]);
     await main?.whenPrepared();
-    expect(main.infoLine()).toBe("2 files in 1 project");
+    assert.equal(main.infoLine(), "2 files in 1 project");
   });
 
   it("computes proximity to the active pane item without storing relative strings", async () => {
@@ -278,37 +280,36 @@ describe("fuzzy-files as a file-index consumer", () => {
 
     await main.materialize();
     const alpha = main.items.find((item) => item.aPath === path.join(dir, "alpha.js"));
-    expect(alpha.rPath).toBeUndefined();
-    expect(alpha.distance).toBe(2);
+    assert.equal(alpha.rPath, undefined);
+    assert.equal(alpha.distance, 2);
   });
 
-  it("publishes the initial settled snapshot once", async () => {
+  it("publishes the initial settled snapshot once", async (t) => {
     await activate("fuzzy-files:clear-recent");
     const host = main.ensureFinder();
-    const build = spyOn(host.getModel().model, "_buildRecords").and.callThrough();
+    const build = t.mock.method(host.getModel().model, "_buildRecords");
     await host.show();
-    expect(build.calls.count()).toBe(1);
-    expect(host.getModel().getItemCount()).toBe(3);
-    expect(host.getModel().isLoading()).toBe(false);
+    assert.equal(build.mock.callCount(), 1);
+    assert.equal(host.getModel().getItemCount(), 3);
+    assert.equal(host.getModel().isLoading(), false);
   });
 
-  it("reopens without reconstructing records or restarting the filtering worker", async () => {
+  it("reopens without reconstructing records or restarting the filtering worker", async (t) => {
     await activate();
     const host = main.ensureFinder(),
       list = host.getModel();
     await list.workerPreparation?.promise;
     const records = list.model._records,
       preparation = list.workerPreparation;
-    const build = spyOn(list.model, "_recordBuilder").and.callThrough();
+    const build = t.mock.method(list.model, "_recordBuilder");
     host.hide();
     await host.show();
-    expect(list.model._records).toBe(records);
-    expect(list.workerPreparation).toBe(preparation);
-    expect(build).not.toHaveBeenCalled();
+    assert.equal(list.model._records, records);
+    assert.equal(list.workerPreparation, preparation);
+    assert.equal(build.mock.callCount(), 0);
   });
 
-  it("includes index changes that arrive while the opening snapshot is being prepared", async () => {
-    jasmine.useRealClock();
+  it("includes index changes that arrive while the opening snapshot is being prepared", async (t) => {
     await activate("fuzzy-files:clear-recent");
     const host = main.ensureFinder(),
       list = host.getModel();
@@ -321,7 +322,7 @@ describe("fuzzy-files as a file-index consumer", () => {
       began = resolve;
     });
     let first = true;
-    spyOn(list, "prepareItems").and.callFake(async (...args) => {
+    t.mock.method(list, "prepareItems", async (...args) => {
       if (first) {
         first = false;
         began();
@@ -334,29 +335,35 @@ describe("fuzzy-files as a file-index consumer", () => {
     emit({ added: [path.join(dir, "late.js")] });
     release();
     await opening;
-    expect(list.getItems().map((item) => item.nPath)).toContain("late.js");
-    expect(list.getItemCount()).toBe(4);
+    assert.ok(
+      list
+        .getItems()
+        .map((item) => item.nPath)
+        .includes("late.js"),
+    );
+    assert.equal(list.getItemCount(), 4);
   });
 
-  it("preserves depth weighting and modifier order after path metadata is prepared", async () => {
+  it("preserves depth weighting and modifier order after path metadata is prepared", async (t) => {
     await activate();
     const item = main.itemsByPath.get(path.join(dir, "sub", "gamma.js"));
     item.distance = 3;
-    const modifier = jasmine.createSpy("modifier").and.callFake((score) => score * 2);
+    const modifier = t.mock.fn((score) => score * 2);
     main.scoreModifiers.push(modifier);
     try {
       const expected = 0.75 / (3 * Math.sqrt(2));
-      expect(main.modifyScore(0.75, item)).toBe(expected * 2);
-      expect(modifier).toHaveBeenCalledWith(expected, item);
+      assert.equal(main.modifyScore(0.75, item), expected * 2);
+      assert.ok(
+        modifier.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [expected, item])),
+      );
       item.fPath = "one/two/three/file.js";
-      expect(main.modifyScore(0.75, item)).toBe((0.75 / (3 * Math.sqrt(4))) * 2);
+      assert.equal(main.modifyScore(0.75, item), (0.75 / (3 * Math.sqrt(4))) * 2);
     } finally {
       main.scoreModifiers.splice(main.scoreModifiers.indexOf(modifier), 1);
     }
   });
 
-  it("invalidates registered modifiers only when their state or registration changes", async () => {
-    jasmine.useRealClock();
+  it("invalidates registered modifiers only when their state or registration changes", async (t) => {
     await activate();
     const list = main.ensureFinder().getModel();
     await list.setQuery("a");
@@ -364,34 +371,37 @@ describe("fuzzy-files as a file-index consumer", () => {
     const index = main.fileIndex;
     const service = main.provideFuzzyFilesScoreModifier();
     let wanted = "gamma.js";
-    const modifier = jasmine
-      .createSpy("modifier")
-      .and.callFake((score, item) => (item.nPath === wanted ? score : 0));
+    const modifier = t.mock.fn((score, item) => (item.nPath === wanted ? score : 0));
     const registration = service.add(modifier);
     try {
       await list.queryWork?.promise;
-      expect(list.getFilteredItems().map((item) => item.nPath)).toEqual(["gamma.js"]);
-      const calls = modifier.calls.count();
+      assert.deepEqual(
+        list.getFilteredItems().map((item) => item.nPath),
+        ["gamma.js"],
+      );
+      const calls = modifier.mock.callCount();
       await list.setQuery("a");
-      expect(modifier.calls.count()).toBe(calls);
+      assert.equal(modifier.mock.callCount(), calls);
       wanted = "alpha.js";
       await service.invalidate(modifier);
-      expect(list.getFilteredItems().map((item) => item.nPath)).toEqual(["alpha.js"]);
-      expect(list.workerPreparation).toBe(preparation);
-      expect(main.fileIndex).toBe(index);
-      const updatedCalls = modifier.calls.count();
+      assert.deepEqual(
+        list.getFilteredItems().map((item) => item.nPath),
+        ["alpha.js"],
+      );
+      assert.equal(list.workerPreparation, preparation);
+      assert.equal(main.fileIndex, index);
+      const updatedCalls = modifier.mock.callCount();
       await service.invalidate(() => 0);
-      expect(modifier.calls.count()).toBe(updatedCalls);
+      assert.equal(modifier.mock.callCount(), updatedCalls);
     } finally {
       registration.dispose();
       await list.queryWork?.promise;
     }
-    expect(list.getMatchCount()).toBe(3);
-    expect(main.scoreModifiers).not.toContain(modifier);
+    assert.equal(list.getMatchCount(), 3);
+    assert.ok(!main.scoreModifiers.includes(modifier));
   });
 
-  it("does not publish an obsolete snapshot when exclusions replace the worker during preparation", async () => {
-    jasmine.useRealClock();
+  it("does not publish an obsolete snapshot when exclusions replace the worker during preparation", async (t) => {
     await activate("fuzzy-files:clear-recent");
     const host = main.ensureFinder(),
       list = host.getModel();
@@ -404,7 +414,7 @@ describe("fuzzy-files as a file-index consumer", () => {
       began = resolve;
     });
     let first = true;
-    spyOn(list, "prepareItems").and.callFake(async (...args) => {
+    t.mock.method(list, "prepareItems", async (...args) => {
       if (first) {
         first = false;
         began();
@@ -418,18 +428,20 @@ describe("fuzzy-files as a file-index consumer", () => {
     await main.whenPrepared();
     release();
     await opening;
-    expect(list.getItems().map((item) => item.nPath)).toEqual(["beta.js", "gamma.js"]);
+    assert.deepEqual(
+      list.getItems().map((item) => item.nPath),
+      ["beta.js", "gamma.js"],
+    );
   });
 
-  it("ignores a late preparation failure after a newer refresh has been published", async () => {
-    jasmine.useRealClock();
+  it("ignores a late preparation failure after a newer refresh has been published", async (t) => {
     await activate();
     const list = main.ensureFinder().getModel();
     const entered = Promise.withResolvers();
     const gate = Promise.withResolvers();
     const prepare = list.prepareItems.bind(list);
-    const stub = spyOn(list, "prepareItems").and.callFake(() => {
-      stub.and.callFake(prepare);
+    const stub = t.mock.method(list, "prepareItems", () => {
+      stub.mock.mockImplementation(prepare);
       entered.resolve();
       return gate.promise;
     });
@@ -437,12 +449,11 @@ describe("fuzzy-files as a file-index consumer", () => {
     await entered.promise;
     await main.syncList();
     gate.reject(new Error("retired preparation"));
-    await expectAsync(stale).toBeResolved();
-    expect(list.getItemCount()).toBe(3);
+    await assert.doesNotReject(stale);
+    assert.equal(list.getItemCount(), 3);
   });
 
-  it("cancels a pending refresh when the package deactivates", async () => {
-    jasmine.useRealClock();
+  it("cancels a pending refresh when the package deactivates", async (t) => {
     await activate();
     const list = main.ensureFinder().getModel();
     const prepare = list.model.prepareItems.bind(list.model);
@@ -453,7 +464,7 @@ describe("fuzzy-files as a file-index consumer", () => {
     const started = new Promise((resolve) => {
       began = resolve;
     });
-    spyOn(list.model, "prepareItems").and.callFake(async (items, options) => {
+    t.mock.method(list.model, "prepareItems", async (items, options) => {
       signal = options.signal;
       began();
       await gate;
@@ -464,26 +475,25 @@ describe("fuzzy-files as a file-index consumer", () => {
     await lumine.packages.deactivatePackage("fuzzy-files");
     release();
     await refresh;
-    expect(signal.aborted).toBe(true);
-    expect(main.fileIndex).toBeNull();
-    expect(main.finders.size).toBe(0);
+    assert.equal(signal.aborted, true);
+    assert.equal(main.fileIndex, null);
+    assert.ok(main.finders.size === 0);
   });
 
   it("refreshes the shared index rather than a cache of its own", async () => {
     await activate();
     await main.selectList.runAction("fuzzy-files:refresh-index");
-    expect(lumine.project.refreshFilePaths).toHaveBeenCalled();
+    assert.ok(lumine.project.refreshFilePaths.mock.callCount() > 0);
   });
 
   it("recreates a failed metadata helper when the user refreshes the finder", async () => {
-    jasmine.useRealClock();
     await activate();
     const previous = main.fileIndex;
     await previous.close(new Error("metadata helper failed"));
     await main.refresh();
     await main.selectList.reload();
-    expect(main.fileIndex).not.toBe(previous);
-    expect(main.selectList.getItemCount()).toBe(3);
-    expect(main.selectList.getStatus()?.type).not.toBe("error");
+    assert.notEqual(main.fileIndex, previous);
+    assert.equal(main.selectList.getItemCount(), 3);
+    assert.notEqual(main.selectList.getStatus()?.type, "error");
   });
 });

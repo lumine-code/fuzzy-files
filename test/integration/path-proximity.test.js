@@ -1,5 +1,7 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
-const { PathProximity } = require("../lib/path-proximity");
+const { PathProximity } = require("../../lib/path-proximity");
 
 describe("File proximity", () => {
   const depth = (value) => value.split(/[\\/]/).length;
@@ -29,29 +31,30 @@ describe("File proximity", () => {
         const actual = proximity.distanceTo(target);
         if (actual !== expected) failures.push({ reference, target, expected, actual });
       }
-      expect(failures).toEqual([]);
+      assert.deepEqual(failures, []);
     });
 
-    it(`shares calculations between files in a ${name} directory`, () => {
-      const relative = jasmine.createSpy("relative").and.callFake(implementation.relative);
+    it(`shares calculations between files in a ${name} directory`, (t) => {
+      const relative = t.mock.fn(implementation.relative);
       const api = { ...implementation, relative };
       const root = roots[0];
       const proximity = new PathProximity(implementation.join(root, "src", "current.js"), api);
       for (let index = 0; index < 100; index++) {
-        expect(proximity.distanceTo(implementation.join(root, "other", `file-${index}.js`))).toBe(
+        assert.equal(
+          proximity.distanceTo(implementation.join(root, "other", `file-${index}.js`)),
           3,
         );
       }
-      expect(relative.calls.count()).toBe(1);
+      assert.equal(relative.mock.callCount(), 1);
       proximity.clear();
-      expect(proximity.distanceTo(implementation.join(root, "other", "another.js"))).toBe(3);
-      expect(relative.calls.count()).toBe(2);
+      assert.equal(proximity.distanceTo(implementation.join(root, "other", "another.js")), 3);
+      assert.equal(relative.mock.callCount(), 2);
     });
   }
 
   it("has no proximity bonus without an absolute pane-item path", () => {
     for (const reference of [null, undefined, "", "relative/file", "memory://document"]) {
-      expect(new PathProximity(reference, path.posix).distanceTo("/work/file.js")).toBe(1);
+      assert.equal(new PathProximity(reference, path.posix).distanceTo("/work/file.js"), 1);
     }
   });
 });

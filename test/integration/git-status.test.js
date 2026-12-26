@@ -1,19 +1,21 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Emitter } = require("lumine");
 
 describe("fuzzy-files Git colors", () => {
   let host, model, editor, items, events, repository, statuses, registered, snapshot;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
-    const root = path.join(__dirname, "fixtures", "tests");
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    const root = path.join(__dirname, "../../spec", "fixtures", "tests");
     items = ["test-file.js", "test-file.html", "test-file.vue"].map((fPath) => {
       const aPath = path.join(root, fPath);
       return { id: aPath, aPath, pPath: root, fPath, distance: 1 };
     });
     const main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
-    spyOn(main, "loadListSource").and.resolveTo({ items });
+    const loadListSourceResult = { items };
+    t.mock.method(main, "loadListSource", async () => loadListSourceResult);
     events = new Emitter();
     registered = true;
     snapshot = { initialized: true };
@@ -23,12 +25,12 @@ describe("fuzzy-files Git colors", () => {
       getStatusSnapshot: () => snapshot,
       getPathStatusSummary: (file) => statuses.get(file),
       isPathIgnoredCached: (file) => Boolean(statuses.get(file)?.ignored),
-      onDidChangeStatusSnapshot: jasmine.createSpy().and.callFake((fn) => events.on("status", fn)),
+      onDidChangeStatusSnapshot: t.mock.fn((fn) => events.on("status", fn)),
     };
-    spyOn(lumine.repositories, "getForPath").and.callFake((file) =>
+    t.mock.method(lumine.repositories, "getForPath", (file) =>
       registered && file?.startsWith(root + path.sep) ? repository : null,
     );
-    spyOn(lumine.repositories, "onDidChange").and.callFake((fn) => events.on("routing", fn));
+    t.mock.method(lumine.repositories, "onDidChange", (fn) => events.on("routing", fn));
     host = main.ensureFinder();
     model = host.getModel();
   });
@@ -51,26 +53,26 @@ describe("fuzzy-files Git colors", () => {
     events.emit("status", snapshot);
   }
 
-  it("reuses colors on selection changes and checks for a new snapshot on reopen", async () => {
+  it("reuses colors on selection changes and checks for a new snapshot on reopen", async (t) => {
     statuses.set(items[0].aPath, { modified: true, staged: true });
     statuses.set(items[1].aPath, { added: true });
     await host.show();
-    const lookup = spyOn(lumine.repositories, "getBufferStatusSummary").and.callThrough();
+    const lookup = t.mock.method(lumine.repositories, "getBufferStatusSummary");
     await model.selectItem(items[1]);
     await model.selectItem(items[0]);
-    expect(label(items[0])).toHaveClass("status-staged");
-    expect(label(items[1])).toHaveClass("status-added");
-    expect(lookup).not.toHaveBeenCalled();
+    assert.ok(label(items[0]).classList.contains("status-staged"));
+    assert.ok(label(items[1]).classList.contains("status-added"));
+    assert.equal(lookup.mock.callCount(), 0);
     host.hide();
     await host.show();
-    expect(lookup).not.toHaveBeenCalled();
+    assert.equal(lookup.mock.callCount(), 0);
     host.hide();
     statuses.clear();
     publishStatus();
     await host.show();
-    expect(label(items[0])).not.toHaveClass("status-staged");
-    expect(label(items[0])).not.toHaveClass("status-modified");
-    expect(label(items[1])).not.toHaveClass("status-added");
+    assert.ok(!label(items[0]).classList.contains("status-staged"));
+    assert.ok(!label(items[0]).classList.contains("status-modified"));
+    assert.ok(!label(items[1]).classList.contains("status-added"));
   });
 
   it("recolors selected and matched paths in place as the snapshot changes", async () => {
@@ -79,34 +81,34 @@ describe("fuzzy-files Git colors", () => {
     await model.selectItem(items[0]);
     const text = label(items[0]);
     const match = text.querySelector(".character-match");
-    expect(match).not.toBeNull();
-    expect(text.closest("li")).toHaveClass("selected");
-    expect(text).not.toHaveClass("status-modified");
-    expect(repository.onDidChangeStatusSnapshot).toHaveBeenCalledTimes(1);
+    assert.notEqual(match, null);
+    assert.ok(text.closest("li").classList.contains("selected"));
+    assert.ok(!text.classList.contains("status-modified"));
+    assert.equal(repository.onDidChangeStatusSnapshot.mock.callCount(), 1);
 
     statuses.set(items[0].aPath, { modified: true, staged: true });
     statuses.set(items[1].aPath, { added: true });
     statuses.set(items[2].aPath, { ignored: true });
     publishStatus();
     await flushMicrotasks();
-    expect(text).toHaveClass("status-modified");
-    expect(text).toHaveClass("status-staged");
-    expect(label(items[1])).toHaveClass("status-added");
-    expect(label(items[2])).toHaveClass("status-ignored");
+    assert.ok(text.classList.contains("status-modified"));
+    assert.ok(text.classList.contains("status-staged"));
+    assert.ok(label(items[1]).classList.contains("status-added"));
+    assert.ok(label(items[2]).classList.contains("status-ignored"));
 
     statuses.set(items[0].aPath, { conflicted: true });
     statuses.set(items[1].aPath, { added: true, staged: true, unstaged: true });
     statuses.delete(items[2].aPath);
     publishStatus();
     await flushMicrotasks();
-    expect(label(items[0])).toBe(text);
-    expect(text.querySelector(".character-match")).toBe(match);
-    expect(text.closest("li")).toHaveClass("selected");
-    expect(text).toHaveClass("status-conflicted");
-    expect(text).not.toHaveClass("status-modified");
-    expect(text).not.toHaveClass("status-staged");
-    expect(label(items[1])).not.toHaveClass("status-staged");
-    expect(label(items[2])).not.toHaveClass("status-ignored");
+    assert.equal(label(items[0]), text);
+    assert.equal(text.querySelector(".character-match"), match);
+    assert.ok(text.closest("li").classList.contains("selected"));
+    assert.ok(text.classList.contains("status-conflicted"));
+    assert.ok(!text.classList.contains("status-modified"));
+    assert.ok(!text.classList.contains("status-staged"));
+    assert.ok(!label(items[1]).classList.contains("status-staged"));
+    assert.ok(!label(items[2]).classList.contains("status-ignored"));
   });
 
   it("follows the window Git color toggle without losing match highlights", async () => {
@@ -119,10 +121,10 @@ describe("fuzzy-files Git colors", () => {
       document.body.classList.remove("git-colorize-disabled");
       text.style.setProperty("--text-color-modified", "rgb(222, 125, 10)");
       const highlight = getComputedStyle(match).color;
-      expect(getComputedStyle(text).color).toBe("rgb(222, 125, 10)");
+      assert.equal(getComputedStyle(text).color, "rgb(222, 125, 10)");
       await lumine.commands.dispatch(lumine.workspace.getElement(), "git:colorize-toggle");
-      expect(getComputedStyle(text).color).not.toBe("rgb(222, 125, 10)");
-      expect(getComputedStyle(match).color).toBe(highlight);
+      assert.notEqual(getComputedStyle(text).color, "rgb(222, 125, 10)");
+      assert.equal(getComputedStyle(match).color, highlight);
     } finally {
       document.body.classList.toggle("git-colorize-disabled", disabled);
     }
@@ -134,49 +136,49 @@ describe("fuzzy-files Git colors", () => {
     editor.insertText("changed");
     await host.show();
     const text = label(items[0]);
-    expect(text).toHaveClass("status-modified");
-    expect(text).not.toHaveClass("status-staged");
+    assert.ok(text.classList.contains("status-modified"));
+    assert.ok(!text.classList.contains("status-staged"));
     editor.undo();
     await flushMicrotasks();
-    expect(text).toHaveClass("status-staged");
+    assert.ok(text.classList.contains("status-staged"));
     statuses.clear();
     publishStatus();
     await flushMicrotasks();
-    expect(text).not.toHaveClass("status-modified");
+    assert.ok(!text.classList.contains("status-modified"));
     editor.insertText("another edit");
     await flushMicrotasks();
-    expect(text).toHaveClass("status-modified");
+    assert.ok(text.classList.contains("status-modified"));
     host.hide();
     editor.undo();
     await host.show();
-    expect(label(items[0])).not.toHaveClass("status-modified");
+    assert.ok(!label(items[0]).classList.contains("status-modified"));
   });
 
-  it("tracks repository ownership and releases subscriptions with the results and host", async () => {
+  it("tracks repository ownership and releases subscriptions with the results and host", async (t) => {
     registered = false;
     statuses.set(items[0].aPath, { added: true, staged: true });
     await host.show();
-    expect(repository.onDidChangeStatusSnapshot).not.toHaveBeenCalled();
+    assert.equal(repository.onDidChangeStatusSnapshot.mock.callCount(), 0);
     registered = true;
     events.emit("routing");
     await flushMicrotasks();
-    expect(label(items[0])).toHaveClass("status-added");
-    expect(label(items[0])).toHaveClass("status-staged");
-    const subscription = repository.onDidChangeStatusSnapshot.calls.mostRecent().returnValue;
-    spyOn(subscription, "dispose").and.callThrough();
+    assert.ok(label(items[0]).classList.contains("status-added"));
+    assert.ok(label(items[0]).classList.contains("status-staged"));
+    const subscription = repository.onDidChangeStatusSnapshot.mock.calls.at(-1).result;
+    t.mock.method(subscription, "dispose");
     await model.setQuery("no-such-result");
-    expect(subscription.dispose).toHaveBeenCalled();
+    assert.ok(subscription.dispose.mock.callCount() > 0);
     await model.setQuery("js");
-    const next = repository.onDidChangeStatusSnapshot.calls.mostRecent().returnValue;
-    spyOn(next, "dispose").and.callThrough();
+    const next = repository.onDidChangeStatusSnapshot.mock.calls.at(-1).result;
+    t.mock.method(next, "dispose");
     host.hide();
-    expect(next.dispose).toHaveBeenCalled();
+    assert.ok(next.dispose.mock.callCount() > 0);
     await host.show();
-    expect(label(items[0])).toHaveClass("status-added");
+    assert.ok(label(items[0]).classList.contains("status-added"));
     registered = false;
     events.emit("routing");
     await flushMicrotasks();
-    expect(label(items[0])).not.toHaveClass("status-added");
-    expect(label(items[0])).not.toHaveClass("status-staged");
+    assert.ok(!label(items[0]).classList.contains("status-added"));
+    assert.ok(!label(items[0]).classList.contains("status-staged"));
   });
 });

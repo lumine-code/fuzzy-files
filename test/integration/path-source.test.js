@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -5,7 +7,7 @@ const os = require("node:os");
 describe("the shared finder and path-completion source", () => {
   let main, provider, editor, root, callbacks, paths, disposed;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     await lumine.packages.activatePackage("language-text");
     root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fuzzy-files-source-")));
     callbacks = new Set();
@@ -13,8 +15,8 @@ describe("the shared finder and path-completion source", () => {
     disposed = 0;
     lumine.project.setPaths([root]);
     lumine.config.set("fuzzy-files.ignoredNames", []);
-    jasmine.attachToDOM(lumine.workspace.getElement());
-    spyOn(lumine.project, "observeFilePaths").and.callFake((callback) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    t.mock.method(lumine.project, "observeFilePaths", (callback) => {
       callbacks.add(callback);
       callback({ added: paths.slice(), removed: [], indexing: false });
       return {
@@ -24,9 +26,10 @@ describe("the shared finder and path-completion source", () => {
         },
       };
     });
-    spyOn(lumine.project, "getFilePaths").and.callFake(() => paths.slice());
-    spyOn(lumine.project, "isIndexing").and.returnValue(false);
-    spyOn(lumine.project, "refreshFilePaths").and.returnValue(Promise.resolve());
+    t.mock.method(lumine.project, "getFilePaths", () => paths.slice());
+    t.mock.method(lumine.project, "isIndexing", () => false);
+    const refreshFilePathsResult = Promise.resolve();
+    t.mock.method(lumine.project, "refreshFilePaths", () => refreshFilePathsResult);
     const pack = await lumine.packages.startPackage("fuzzy-files");
     main = pack.mainModule;
     provider = main.provideAutocomplete();
@@ -58,124 +61,136 @@ describe("the shared finder and path-completion source", () => {
   }
 
   it("publishes a provider without constructing the finder or subscribing", () => {
-    expect(main.selectListHost).toBeNull();
-    expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+    assert.equal(main.selectListHost, null);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
   });
 
-  it("does not read completion text for a document without a relative path", async () => {
+  it("does not read completion text for a document without a relative path", async (t) => {
     const untitled = await lumine.workspace.open();
-    const read = spyOn(untitled, "getTextInRange").and.callThrough();
+    const read = t.mock.method(untitled, "getTextInRange");
     try {
-      expect(await request("require('./asset", untitled)).toEqual([]);
-      expect(read).not.toHaveBeenCalled();
-      expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+      assert.deepEqual(await request("require('./asset", untitled), []);
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
     } finally {
       untitled.destroy();
     }
   });
 
-  it("retains the best ten in stable order and rewrites only those insertions", async () => {
-    const rewrite = jasmine.createSpy("rewrite extension").and.returnValue(".mjs");
+  it("retains the best ten in stable order and rewrites only those insertions", async (t) => {
+    const rewrite = t.mock.fn(() => ".mjs");
     const loaded = await provider.loadProvider();
     loaded.scopes = [{ scopes: "*", pathSyntax: true, replaceOnInsert: [["\\.js$", rewrite]] }];
     const names = Array.from({ length: 60 }, (_, index) => `asset-${99 - index}.js`);
     paths = [...names, "asset.js"].map((name) => path.join(root, name));
     const results = await request("// ./asset");
-    expect(results.map(({ displayText }) => displayText)).toEqual([
-      "asset.js",
-      ...names.slice(0, 9),
-    ]);
-    expect(results[0].text).toBe("./asset.mjs");
-    expect(rewrite).toHaveBeenCalledTimes(10);
+    assert.deepEqual(
+      results.map(({ displayText }) => displayText),
+      ["asset.js", ...names.slice(0, 9)],
+    );
+    assert.equal(results[0].text, "./asset.mjs");
+    assert.equal(rewrite.mock.callCount(), 10);
   });
 
   it("keeps the source lazy outside a path context and while disabled", async () => {
-    expect(await request("const value = 1")).toEqual([]);
+    assert.deepEqual(await request("const value = 1"), []);
     lumine.config.set("fuzzy-files.pathCompletion.enabled", false);
-    expect(await request("require('./asset")).toEqual([]);
-    expect(lumine.project.observeFilePaths).not.toHaveBeenCalled();
+    assert.deepEqual(await request("require('./asset"), []);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
     lumine.config.set("fuzzy-files.pathCompletion.enabled", true);
-    expect((await request("require('./asset"))[0].text).toBe("./asset.png");
+    assert.equal((await request("require('./asset"))[0].text, "./asset.png");
   });
 
   it("shares one subscription when completion is used before the finder", async () => {
     const suggestions = await request("require('./asset");
-    expect(suggestions.map(({ text }) => text)).toEqual(["./asset.png"]);
-    expect(main.selectListHost).toBeNull();
+    assert.deepEqual(
+      suggestions.map(({ text }) => text),
+      ["./asset.png"],
+    );
+    assert.equal(main.selectListHost, null);
     await main.loadListSource();
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
-    expect(main.items.map(({ aPath }) => aPath)).toContain(path.join(root, "asset.png"));
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
+    assert.ok(main.items.map(({ aPath }) => aPath).includes(path.join(root, "asset.png")));
   });
 
   it("shares one subscription when the finder is used before completion", async () => {
     await main.loadListSource();
     await request("// ./asset");
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
   });
 
-  it("uses the same observer for overlapping finder loads during a refresh", async () => {
+  it("uses the same observer for overlapping finder loads during a refresh", async (t) => {
     await request("// ./asset");
     // A refresh can start before the next change updates the observer's status.
-    lumine.project.isIndexing.and.returnValue(true);
-    const snapshot = spyOn(main, "listSnapshot").and.callThrough();
+    lumine.project.isIndexing.mock.mockImplementation(() => true);
+    const snapshot = t.mock.method(main, "listSnapshot");
     const controller = new AbortController();
     const cancelled = main.loadListSource(controller.signal);
     const kept = main.loadListSource();
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
-    expect(snapshot).not.toHaveBeenCalled();
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
+    assert.equal(snapshot.mock.callCount(), 0);
 
     controller.abort();
-    await expectAsync(cancelled).toBeRejectedWithError("File indexing was cancelled.");
-    expect(snapshot).not.toHaveBeenCalled();
+    await assert.rejects(
+      cancelled,
+      (error) => error instanceof Error && error.message === "File indexing was cancelled.",
+    );
+    assert.equal(snapshot.mock.callCount(), 0);
 
-    lumine.project.isIndexing.and.returnValue(false);
+    lumine.project.isIndexing.mock.mockImplementation(() => false);
     emit([]);
-    expect((await kept).items.map(({ aPath }) => aPath)).toEqual([...paths].sort());
-    expect(snapshot).toHaveBeenCalledTimes(1);
+    assert.deepEqual(
+      (await kept).items.map(({ aPath }) => aPath),
+      [...paths].sort(),
+    );
+    assert.equal(snapshot.mock.callCount(), 1);
   });
 
   it("cancels pending index waiters when their package deactivates", async () => {
-    lumine.project.isIndexing.and.returnValue(true);
+    lumine.project.isIndexing.mock.mockImplementation(() => true);
     const pending = main.whenIndexed();
-    const rejection = expectAsync(pending).toBeRejectedWithError("File indexing was cancelled.");
+    const rejection = assert.rejects(pending, { message: "File indexing was cancelled." });
 
     await lumine.packages.deactivatePackage("fuzzy-files");
-    expect(disposed).toBe(1);
+    assert.equal(disposed, 1);
     await rejection;
 
-    lumine.project.isIndexing.and.returnValue(false);
+    lumine.project.isIndexing.mock.mockImplementation(() => false);
     const next = await lumine.packages.startPackage("fuzzy-files");
     main = next.mainModule;
     await main.whenIndexed();
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(2);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 2);
   });
 
   it("applies ignored names to both surfaces without refreshing the index", async () => {
     await request("// ./asset");
     lumine.config.set("fuzzy-files.ignoredNames", ["*.png"]);
-    expect(await request("// ./asset")).toEqual([]);
-    expect((await main.loadListSource()).items.map(({ nPath }) => nPath)).toEqual(["current.js"]);
+    assert.deepEqual(await request("// ./asset"), []);
+    assert.deepEqual(
+      (await main.loadListSource()).items.map(({ nPath }) => nPath),
+      ["current.js"],
+    );
     lumine.config.set("fuzzy-files.ignoredNames", []);
-    expect((await request("// ./asset"))[0].text).toBe("./asset.png");
-    expect(lumine.project.refreshFilePaths).not.toHaveBeenCalled();
+    assert.equal((await request("// ./asset"))[0].text, "./asset.png");
+    assert.equal(lumine.project.refreshFilePaths.mock.callCount(), 0);
   });
 
   it("updates both surfaces as files are added and removed", async () => {
     await request("// ./asset");
     const added = path.join(root, "new-file.txt");
     emit([added], [path.join(root, "asset.png")]);
-    expect(await request("// ./asset")).toEqual([]);
-    expect((await request("// ./new-file"))[0].text).toBe("./new-file.txt");
-    expect((await main.loadListSource()).items.map(({ aPath }) => aPath)).toContain(added);
+    assert.deepEqual(await request("// ./asset"), []);
+    assert.equal((await request("// ./new-file"))[0].text, "./new-file.txt");
+    assert.ok((await main.loadListSource()).items.map(({ aPath }) => aPath).includes(added));
   });
 
   it("resolves paths from the request editor independently of finder context", async () => {
     const nestedEditor = await lumine.workspace.open(path.join(root, "sub", "other.js"));
     await main.loadListSource();
     const asset = main.items.find((item) => item.aPath === path.join(root, "asset.png"));
-    expect(asset.distance).toBe(2);
-    expect((await request("// ./asset", editor))[0].text).toBe("./asset.png");
-    expect((await request("// ../asset", nestedEditor))[0].text).toBe("../asset.png");
+    assert.equal(asset.distance, 2);
+    assert.equal((await request("// ./asset", editor))[0].text, "./asset.png");
+    assert.equal((await request("// ../asset", nestedEditor))[0].text, "../asset.png");
     nestedEditor.destroy();
   });
 
@@ -183,12 +198,12 @@ describe("the shared finder and path-completion source", () => {
     await lumine.packages.startPackage("autocomplete");
     await request("// ./asset");
     await lumine.packages.deactivatePackage("autocomplete");
-    expect(disposed).toBe(0);
-    expect(main.itemsByPath.size).toBe(2);
+    assert.ok(disposed === 0);
+    assert.equal(main.itemsByPath.size, 2);
     await lumine.packages.startPackage("autocomplete");
-    expect(main.provideAutocomplete()).toBe(provider);
-    expect((await request("// ./asset"))[0].text).toBe("./asset.png");
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
+    assert.equal(main.provideAutocomplete(), provider);
+    assert.equal((await request("// ./asset"))[0].text, "./asset.png");
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
     await lumine.packages.deactivatePackage("autocomplete");
   });
 
@@ -196,22 +211,23 @@ describe("the shared finder and path-completion source", () => {
     await request("// ./asset");
     const previousProvider = provider;
     await lumine.packages.deactivatePackage("fuzzy-files");
-    expect(disposed).toBe(1);
-    expect(main.itemsByPath.size).toBe(0);
+    assert.equal(disposed, 1);
+    assert.ok(main.itemsByPath.size === 0);
     const next = await lumine.packages.startPackage("fuzzy-files");
     main = next.mainModule;
     provider = main.provideAutocomplete();
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(1);
-    expect((await request("// ./asset"))[0].text).toBe("./asset.png");
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(2);
-    expect(
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
+    assert.equal((await request("// ./asset"))[0].text, "./asset.png");
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 2);
+    assert.deepEqual(
       await previousProvider.getSuggestions({
         editor,
         bufferPosition: editor.getCursorBufferPosition(),
         scopeDescriptor: { getScopesArray: () => ["source.js"] },
         prefix: "",
       }),
-    ).toEqual([]);
-    expect(lumine.project.observeFilePaths).toHaveBeenCalledTimes(2);
+      [],
+    );
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 2);
   });
 });

@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -5,8 +7,7 @@ const path = require("node:path");
 describe("window-local file finders", () => {
   let directory;
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "finder-window-")));
     fs.writeFileSync(path.join(directory, "first.txt"), "first");
     fs.writeFileSync(path.join(directory, "second.txt"), "second");
@@ -24,7 +25,7 @@ describe("window-local file finders", () => {
     fs.rmdirSync(directory);
   });
 
-  it("pages one path snapshot for two finders in the same directory", async () => {
+  it("pages one path snapshot for two finders in the same directory", async (t) => {
     const workspace = lumine.workspace;
     const mainWindow = workspace.getMainWindow();
     const first = await workspace.open(path.join(directory, "first.txt"));
@@ -41,29 +42,34 @@ describe("window-local file finders", () => {
     await local.model.setQuery("second");
     await remote.model.setQuery("first");
 
-    const request = spyOn(main.fileIndex, "request").and.callThrough();
+    const request = t.mock.method(main.fileIndex, "request");
     const paths = Array.from({ length: 8194 }, (_, index) =>
       path.join(directory, "nested", `data-${index}.txt`),
     );
     await main.queueIndexChanges(paths, []);
 
-    expect(request.calls.allArgs().filter(([type]) => type === "page").length).toBe(2);
-    expect(local.snapshot.items === remote.snapshot.items).toBe(true);
-    expect(local.model.workerPreparation.client).toBe(remote.model.workerPreparation.client);
-    expect(local.model.model._records).toBe(remote.model.model._records);
-    expect(local.model.workerPreparation.rankings === remote.model.workerPreparation.rankings).toBe(
+    assert.equal(
+      request.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
+      2,
+    );
+    assert.equal(local.snapshot.items === remote.snapshot.items, true);
+    assert.equal(local.model.workerPreparation.client, remote.model.workerPreparation.client);
+    assert.equal(local.model.model._records, remote.model.model._records);
+    assert.equal(
+      local.model.workerPreparation.rankings === remote.model.workerPreparation.rankings,
       false,
     );
-    expect(local.snapshot.items.map(({ aPath }) => aPath)).toEqual(
+    assert.deepEqual(
+      local.snapshot.items.map(({ aPath }) => aPath),
       [first.getPath(), second.getPath(), ...paths].sort(),
     );
-    expect(local.snapshot.items.find(({ aPath }) => aPath === first.getPath()).distance).toBe(1);
-    expect(local.snapshot.items.find(({ aPath }) => aPath === paths[0]).distance).toBe(2);
-    expect(local.model.getQuery()).toBe("second");
-    expect(remote.model.getQuery()).toBe("first");
+    assert.equal(local.snapshot.items.find(({ aPath }) => aPath === first.getPath()).distance, 1);
+    assert.equal(local.snapshot.items.find(({ aPath }) => aPath === paths[0]).distance, 2);
+    assert.equal(local.model.getQuery(), "second");
+    assert.equal(remote.model.getQuery(), "first");
   });
 
-  it("keeps independent queries and opens splits in the invoking window", async () => {
+  it("keeps independent queries and opens splits in the invoking window", async (t) => {
     const workspace = lumine.workspace;
     const mainWindow = workspace.getMainWindow();
     const first = await workspace.open(path.join(directory, "first.txt"));
@@ -76,50 +82,51 @@ describe("window-local file finders", () => {
     const main = lumine.packages.getActivePackage("fuzzy-files").mainModule;
     const local = main.finders.get(mainWindow),
       remote = main.finders.get(extra);
-    expect(local.host.isVisible()).toBe(true);
-    expect(remote.host.isVisible()).toBe(true);
-    expect(remote.model.getElement().ownerDocument).toBe(extra.getDocument());
+    assert.equal(local.host.isVisible(), true);
+    assert.equal(remote.host.isVisible(), true);
+    assert.equal(remote.model.getElement().ownerDocument, extra.getDocument());
     await local.model.setQuery("second");
     await remote.model.setQuery("first");
-    expect(local.model.getQuery()).toBe("second");
-    expect(remote.model.getQuery()).toBe("first");
+    assert.equal(local.model.getQuery(), "second");
+    assert.equal(remote.model.getQuery(), "first");
     const remoteWorker = remote.model.workerPreparation;
-    const syncList = spyOn(main, "syncList").and.callThrough();
+    const syncList = t.mock.method(main, "syncList");
     await local.model.selectItem(
       local.model.getItems().find((item) => item.aPath === second.getPath()),
     );
     await local.model.runAction("fuzzy-files:split-right");
-    expect(mainWindow.getEditorContainer().getPanes().length).toBe(2);
-    expect(extra.getEditorContainer().getPanes().length).toBe(1);
-    expect(syncList).not.toHaveBeenCalled();
-    expect(remote.model.isFiltering()).toBe(false);
-    expect(remote.model.workerPreparation).toBe(remoteWorker);
+    assert.equal(mainWindow.getEditorContainer().getPanes().length, 2);
+    assert.equal(extra.getEditorContainer().getPanes().length, 1);
+    assert.equal(syncList.mock.callCount(), 0);
+    assert.equal(remote.model.isFiltering(), false);
+    assert.equal(remote.model.workerPreparation, remoteWorker);
     await remote.model.selectItem(
       remote.model.getItems().find((item) => item.aPath === first.getPath()),
     );
     await remote.model.runAction("fuzzy-files:open");
-    expect(extra.getEditorContainer().getActiveEmbeddedTextEditor().getPath()).toBe(
+    assert.equal(
+      extra.getEditorContainer().getActiveEmbeddedTextEditor().getPath(),
       first.getPath(),
     );
-    expect(local.model.getRecentItemIds()).toEqual(remote.model.getRecentItemIds());
+    assert.deepEqual(local.model.getRecentItemIds(), remote.model.getRecentItemIds());
 
     await local.host.show({ query: "second" });
     await remote.host.show({ query: "first" });
     const unchangedRemote = remote.model.workerPreparation;
-    syncList.calls.reset();
+    syncList.mock.resetCalls();
     const nested = await workspace.open(path.join(directory, "child", "scratch.txt"), {
       pane: mainWindow.getEditorContainer().getActivePane(),
     });
     await local.model.queryWork?.promise;
-    expect(syncList).not.toHaveBeenCalled();
-    expect(local.model.getFilteredItems()[0].distance).toBe(1);
-    expect(remote.model.workerPreparation).toBe(unchangedRemote);
-    expect(remote.model.getFilteredItems()[0].distance).toBe(1);
+    assert.equal(syncList.mock.callCount(), 0);
+    assert.equal(local.model.getFilteredItems()[0].distance, 1);
+    assert.equal(remote.model.workerPreparation, unchangedRemote);
+    assert.equal(remote.model.getFilteredItems()[0].distance, 1);
     local.host.hide();
     await lumine.commands.dispatch(nested.getElement(), "fuzzy-files:toggle");
     await local.model.setQuery("second");
-    expect(local.opening.item).toBe(nested);
-    expect(local.model.getFilteredItems()[0].distance).toBe(2);
-    expect(remote.model.workerPreparation).toBe(unchangedRemote);
+    assert.equal(local.opening.item, nested);
+    assert.equal(local.model.getFilteredItems()[0].distance, 2);
+    assert.equal(remote.model.workerPreparation, unchangedRemote);
   });
 });

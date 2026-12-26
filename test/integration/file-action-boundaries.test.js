@@ -1,23 +1,26 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 describe("fuzzy-files native file action boundaries", () => {
   let root, main, previousPaths, editors;
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.returnValue(Promise.resolve());
-    spyOn(lumine.application, "openWindow").and.returnValue(Promise.resolve());
+      t.mock.method(lumine.shell, method, async () => {});
+    const openWindowResult = Promise.resolve();
+    t.mock.method(lumine.application, "openWindow", () => openWindowResult);
     const shell = require("electron").shell;
     for (const method of ["openExternal", "openPath", "showItemInFolder"])
-      if (!jasmine.isSpy(shell[method])) spyOn(shell, method).and.returnValue(Promise.resolve());
+      if (!(typeof shell[method]?.mock?.callCount === "function"))
+        t.mock.method(shell, method, async () => {});
     root = fs.mkdtempSync(path.join(os.tmpdir(), "fuzzy-files-owned-actions-"));
     fs.writeFileSync(path.join(root, "source.txt"), "Owned source content");
     fs.symlinkSync(path.join(root, "source.txt"), path.join(root, "linked.txt"), "file");
     previousPaths = lumine.project.getPaths();
     lumine.project.setPaths([root]);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
     main.ensureFinder();
     editors = [];
@@ -51,36 +54,36 @@ describe("fuzzy-files native file action boundaries", () => {
     const item = { id: file, aPath: file, fPath: path.basename(file) };
     await main.selectList.update({ items: [item] });
     main.selectList.selectItem(item);
-    expect(main.selectList.getSelectedItem()).toBe(item);
+    assert.equal(main.selectList.getSelectedItem(), item);
   }
   for (const [file, command] of [
     ["linked.txt", "open"],
     ["linked.txt", "split-right"],
     ["source.txt", "open"],
   ]) {
-    it("reads the actual " + file + " target through " + command, async () => {
+    it("reads the actual " + file + " target through " + command, async (t) => {
       await selected(path.join(root, file));
-      const open = spyOn(lumine.workspace, "open").and.callThrough();
+      const open = t.mock.method(lumine.workspace, "open");
       await main.selectList.runAction("fuzzy-files:" + command);
-      expect(open).toHaveBeenCalledTimes(1);
-      if (!open.calls.count()) return;
-      const editor = await open.calls.mostRecent().returnValue;
+      assert.equal(open.mock.callCount(), 1);
+      if (!open.mock.callCount()) return;
+      const editor = await open.mock.calls.at(-1).result;
       editors.push(editor);
-      expect(editor.getText()).toBe("Owned source content");
+      assert.equal(editor.getText(), "Owned source content");
     });
   }
-  it("reports a deleted indexed file and preserves its named Core editor", async () => {
+  it("reports a deleted indexed file and preserves its named Core editor", async (t) => {
     await selected(path.join(root, "source.txt"));
     fs.unlinkSync(path.join(root, "source.txt"));
-    const open = spyOn(lumine.workspace, "open").and.callThrough();
-    const error = spyOn(lumine.notifications, "addError").and.callThrough();
+    const open = t.mock.method(lumine.workspace, "open");
+    const error = t.mock.method(lumine.notifications, "addError");
     await main.selectList.runAction("fuzzy-files:open");
-    expect(error).toHaveBeenCalled();
-    expect(open).toHaveBeenCalledTimes(1);
-    const editor = await open.calls.mostRecent().returnValue;
+    assert.ok(error.mock.callCount() > 0);
+    assert.equal(open.mock.callCount(), 1);
+    const editor = await open.mock.calls.at(-1).result;
     editors.push(editor);
-    expect(editor.getPath()).toBe(path.join(root, "source.txt"));
-    expect(editor.getText()).toBe("");
+    assert.equal(editor.getPath(), path.join(root, "source.txt"));
+    assert.equal(editor.getText(), "");
     fs.writeFileSync(path.join(root, "source.txt"), "Owned source content");
   });
 });

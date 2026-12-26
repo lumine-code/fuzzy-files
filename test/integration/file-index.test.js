@@ -1,12 +1,13 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const childProcess = require("node:child_process");
-const FileIndex = require("../lib/file-index");
+const FileIndex = require("../../lib/file-index");
 
 describe("file metadata worker", () => {
   let index;
   const root = path.resolve("/worker-fixture");
   const file = (name) => path.join(root, name);
-  beforeEach(() => jasmine.useRealClock());
   afterEach(async () => {
     await index?.close();
   });
@@ -20,12 +21,12 @@ describe("file metadata worker", () => {
     return matcher;
   }
 
-  function holdFirstPage() {
+  function holdFirstPage(t) {
     const entered = Promise.withResolvers();
     const released = Promise.withResolvers();
     const request = index.request.bind(index);
     let holding = false;
-    const spy = spyOn(index, "request").and.callFake(async (type, data) => {
+    const spy = t.mock.method(index, "request", async (type, data) => {
       const result = await request(type, data);
       if (type === "page" && !holding) {
         holding = true;
@@ -44,10 +45,11 @@ describe("file metadata worker", () => {
     await index.close();
     create();
     await index.apply([file("new.js")], []);
-    expect(index.revision).toBe(previous.revision);
-    expect((await index.snapshot(null, previous)).items.map((item) => item.nPath)).toEqual([
-      "new.js",
-    ]);
+    assert.equal(index.revision, previous.revision);
+    assert.deepEqual(
+      (await index.snapshot(null, previous)).items.map((item) => item.nPath),
+      ["new.js"],
+    );
   });
 
   for (const expandedCandidate of [false, true]) {
@@ -65,8 +67,12 @@ describe("file metadata worker", () => {
         [],
       );
       const snapshot = await index.snapshot(null);
-      expect(snapshot.items.map((item) => item.fPath)).toEqual(names);
-      expect(snapshot.items.map((item) => item.aPath)).toEqual(
+      assert.deepEqual(
+        snapshot.items.map((item) => item.fPath),
+        names,
+      );
+      assert.deepEqual(
+        snapshot.items.map((item) => item.aPath),
         names.map((name) => path.join(project, name)),
       );
     });
@@ -76,13 +82,14 @@ describe("file metadata worker", () => {
     create();
     const first = index.close();
     const second = index.close();
-    expect(second).toBe(first);
+    assert.equal(second, first);
     await second;
-    expect(index.worker.exitCode !== null || index.worker.signalCode !== null).toBe(true);
+    assert.equal(index.worker.exitCode !== null || index.worker.signalCode !== null, true);
   });
 
-  it("rejects current and queued work when a live worker loses its IPC channel", async () => {
-    const fork = spyOn(childProcess, "fork").and.callFake(() =>
+  it("rejects current and queued work when a live worker loses its IPC channel", async (t) => {
+    const originalFork = childProcess.fork;
+    const fork = t.mock.method(childProcess, "fork", () =>
       childProcess.spawn(
         process.execPath,
         [
@@ -107,55 +114,61 @@ describe("file metadata worker", () => {
     create();
     const previous = index;
     const worker = previous.worker;
-    const kill = spyOn(worker, "kill").and.callThrough();
+    const kill = t.mock.method(worker, "kill");
     const inFlight = previous.snapshot(null);
     const shared = previous.snapshot(null);
     const queued = previous.apply([file("queued.js")], []);
     await Promise.all([
-      expectAsync(inFlight).toBeRejectedWithError(/worker disconnected/),
-      expectAsync(shared).toBeRejectedWithError(/worker disconnected/),
-      expectAsync(queued).toBeRejectedWithError(/worker disconnected/),
+      assert.rejects(inFlight, { message: /worker disconnected/ }),
+      assert.rejects(shared, { message: /worker disconnected/ }),
+      assert.rejects(queued, { message: /worker disconnected/ }),
     ]);
-    expect(previous.pending.size).toBe(0);
+    assert.ok(previous.pending.size === 0);
     const retirement = previous.close();
-    expect(previous.close()).toBe(retirement);
+    assert.equal(previous.close(), retirement);
     await retirement;
-    expect(kill).toHaveBeenCalledOnceWith("SIGKILL");
-    expect(worker.exitCode !== null || worker.signalCode !== null).toBe(true);
+    assert.deepEqual(
+      kill.mock.calls.map((call) => call.arguments),
+      [["SIGKILL"]],
+    );
+    assert.equal(worker.exitCode !== null || worker.signalCode !== null, true);
 
-    fork.and.callThrough();
+    fork.mock.mockImplementation(originalFork);
     create();
     worker.emit("message", { id: 2, result: { count: 100 } });
     worker.emit("error", new Error("late error from the old transport"));
     await index.apply([file("replacement.js")], []);
-    expect((await index.snapshot(null)).items.map((item) => item.nPath)).toEqual([
-      "replacement.js",
-    ]);
+    assert.deepEqual(
+      (await index.snapshot(null)).items.map((item) => item.nPath),
+      ["replacement.js"],
+    );
   });
 
-  it("keeps transport and explicit shutdown errors separate when killing the worker fails", async () => {
+  it("keeps transport and explicit shutdown errors separate when killing the worker fails", async (t) => {
     create();
     const failed = index;
     const worker = failed.worker;
     const transportError = new Error("The metadata transport failed");
     const killError = new Error("Could not stop the metadata worker");
-    const kill = spyOn(worker, "kill").and.throwError(killError);
+    const kill = t.mock.method(worker, "kill", () => {
+      throw killError;
+    });
 
     try {
       await failed.tail;
       const request = failed.request("snapshot", { referencePath: null });
       const outcome = request.catch((error) => error);
       worker.emit("error", transportError);
-      expect(await outcome).toBe(transportError);
+      assert.equal(await outcome, transportError);
 
       // The event listener has no awaiting caller during this turn.
       await new Promise((resolve) => setImmediate(resolve));
       const retirement = failed.close();
-      expect(failed.close()).toBe(retirement);
-      expect(await retirement.catch((error) => error)).toBe(killError);
+      assert.equal(failed.close(), retirement);
+      assert.equal(await retirement.catch((error) => error), killError);
     } finally {
       index = null;
-      kill.and.callThrough();
+      kill.mock.restore();
       if (worker.exitCode === null && worker.signalCode === null) {
         const exited = new Promise((resolve) => worker.once("exit", resolve));
         worker.kill("SIGKILL");
@@ -169,32 +182,40 @@ describe("file metadata worker", () => {
     await index.apply([file("a.js")], []);
     const snapshot = await index.snapshot(null);
     const pending = index.snapshot(null, snapshot);
-    const rejection = expectAsync(pending).toBeRejected();
+    const rejection = assert.rejects(pending);
     await index.close();
     await rejection;
-    await expectAsync(index.snapshot(null, snapshot)).toBeRejected();
-    await expectAsync(index.apply([], [])).toBeRejected();
+    await assert.rejects(index.snapshot(null, snapshot));
+    await assert.rejects(index.apply([], []));
   });
 
   it("retains immutable snapshots and processes removals, reinsertion and slot reuse", async () => {
     create();
     await index.apply([file("c.js"), file("a.js"), file("b.js")], []);
     const first = await index.snapshot(file("current.js"));
-    expect(first.items.map((item) => item.nPath)).toEqual(["a.js", "b.js", "c.js"]);
-    expect(await index.snapshot(file("other.js"), first)).toBe(first);
+    assert.deepEqual(
+      first.items.map((item) => item.nPath),
+      ["a.js", "b.js", "c.js"],
+    );
+    assert.equal(await index.snapshot(file("other.js"), first), first);
     const unchanged = first.items[2];
     await index.apply([file("d.js")], [file("b.js")]);
     const second = await index.snapshot(file("current.js"), first);
-    expect(second.items.map((item) => item.nPath)).toEqual(["a.js", "c.js", "d.js"]);
-    expect(second.items[1]).toBe(unchanged);
-    expect(first.items.map((item) => item.nPath)).toEqual(["a.js", "b.js", "c.js"]);
-    expect(index.slots.length).toBe(3);
+    assert.deepEqual(
+      second.items.map((item) => item.nPath),
+      ["a.js", "c.js", "d.js"],
+    );
+    assert.equal(second.items[1], unchanged);
+    assert.deepEqual(
+      first.items.map((item) => item.nPath),
+      ["a.js", "b.js", "c.js"],
+    );
+    assert.equal(index.slots.length, 3);
     await index.apply([file("b.js")], [file("d.js")]);
-    expect((await index.snapshot(null, second)).items.map((item) => item.nPath)).toEqual([
-      "a.js",
-      "b.js",
-      "c.js",
-    ]);
+    assert.deepEqual(
+      (await index.snapshot(null, second)).items.map((item) => item.nPath),
+      ["a.js", "b.js", "c.js"],
+    );
   });
 
   it("matches core ignored-name semantics across serialized regex rules", async () => {
@@ -228,7 +249,8 @@ describe("file metadata worker", () => {
       "bracket[.js",
     ];
     await index.apply(names.map(file), []);
-    expect([...index.items.keys()].sort()).toEqual(
+    assert.deepEqual(
+      [...index.items.keys()].sort(),
       names
         .filter((name) => !matcher.matches(name))
         .map(file)
@@ -241,7 +263,10 @@ describe("file metadata worker", () => {
     const paths = Array.from({ length: 2050 }, (_, i) => file(`file-${i}.js`));
     await index.apply(paths, []);
     await index.apply([paths.at(-1)], paths);
-    expect((await index.snapshot(null)).items.map((item) => item.aPath)).toEqual([paths.at(-1)]);
+    assert.deepEqual(
+      (await index.snapshot(null)).items.map((item) => item.aPath),
+      [paths.at(-1)],
+    );
   });
 
   it("cancels one snapshot without poisoning later updates and terminates pending work", async () => {
@@ -250,21 +275,21 @@ describe("file metadata worker", () => {
     const controller = new AbortController();
     // DialogSource uses string reasons, not just the default DOMException.
     controller.abort("closed");
-    await expectAsync(index.snapshot(null, null, controller.signal)).toBeRejected();
+    await assert.rejects(index.snapshot(null, null, controller.signal));
     await index.apply([file("b.js")], []);
-    expect((await index.snapshot(null)).items.length).toBe(2);
+    assert.equal((await index.snapshot(null)).items.length, 2);
     const pending = index.snapshot(file("sub/current.js"));
-    const rejected = expectAsync(pending).toBeRejected();
+    const rejected = assert.rejects(pending);
     await index.close();
     await rejected;
-    expect(index.pending.size).toBe(0);
+    assert.ok(index.pending.size === 0);
   });
 
-  it("releases a cancelled finder while another finder receives the shared pages", async () => {
+  it("releases a cancelled finder while another finder receives the shared pages", async (t) => {
     create();
     const paths = Array.from({ length: 8194 }, (_, i) => file(`file-${i}.js`));
     await index.apply(paths, []);
-    const { entered, release, spy } = holdFirstPage();
+    const { entered, release, spy } = holdFirstPage(t);
     const controller = new AbortController();
     const first = index.snapshot(file("first.js"), null, controller.signal).catch((error) => error);
     const second = index.snapshot(file("second.js"));
@@ -272,24 +297,30 @@ describe("file metadata worker", () => {
       await entered;
       controller.abort("first finder closed");
       const failure = await Promise.race([first, new Promise((resolve) => setImmediate(resolve))]);
-      expect(failure?.name).toBe("AbortError");
-      expect(failure?.cause).toBe("first finder closed");
+      assert.equal(failure?.name, "AbortError");
+      assert.equal(failure?.cause, "first finder closed");
     } finally {
       release();
     }
     const snapshot = await second;
-    expect(snapshot.items.map(({ aPath }) => aPath)).toEqual(paths.sort());
-    expect(Object.isFrozen(snapshot)).toBe(true);
-    expect(Object.isFrozen(snapshot.bySlot)).toBe(true);
-    expect(await index.snapshot(file("third.js"))).toBe(snapshot);
-    expect(spy.calls.allArgs().filter(([type]) => type === "page").length).toBe(2);
+    assert.deepEqual(
+      snapshot.items.map(({ aPath }) => aPath),
+      paths.sort(),
+    );
+    assert.equal(Object.isFrozen(snapshot), true);
+    assert.equal(Object.isFrozen(snapshot.bySlot), true);
+    assert.equal(await index.snapshot(file("third.js")), snapshot);
+    assert.equal(
+      spy.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
+      2,
+    );
   });
 
-  it("stops requesting pages when the last finder cancels", async () => {
+  it("stops requesting pages when the last finder cancels", async (t) => {
     create();
     const paths = Array.from({ length: 8194 }, (_, i) => file(`file-${i}.js`));
     await index.apply(paths, []);
-    const { entered, release, spy } = holdFirstPage();
+    const { entered, release, spy } = holdFirstPage(t);
     const first = new AbortController();
     const second = new AbortController();
     const outcomes = Promise.allSettled([
@@ -304,19 +335,25 @@ describe("file metadata worker", () => {
         outcomes,
         new Promise((resolve) => setImmediate(resolve)),
       ]);
-      expect(cancelled?.map(({ reason }) => reason?.name)).toEqual(["AbortError", "AbortError"]);
+      assert.deepEqual(
+        cancelled?.map(({ reason }) => reason?.name),
+        ["AbortError", "AbortError"],
+      );
     } finally {
       release();
     }
     await index.tail;
-    expect(spy.calls.allArgs().filter(([type]) => type === "page").length).toBe(1);
-    expect((await index.snapshot(file("third.js"))).items.length).toBe(8194);
+    assert.equal(
+      spy.mock.calls.map((call) => call.arguments).filter(([type]) => type === "page").length,
+      1,
+    );
+    assert.equal((await index.snapshot(file("third.js"))).items.length, 8194);
   });
 
-  it("keeps a snapshot queued after an update separate from the pending older revision", async () => {
+  it("keeps a snapshot queued after an update separate from the pending older revision", async (t) => {
     create();
     await index.apply([file("a.js")], []);
-    const { entered, release } = holdFirstPage();
+    const { entered, release } = holdFirstPage(t);
     const first = index.snapshot(file("first.js"));
     await entered;
     const update = index.apply([file("b.js")], [file("a.js")]);
@@ -326,8 +363,14 @@ describe("file metadata worker", () => {
     await update;
     const old = await first;
     const current = await second;
-    expect(old.items.map(({ nPath }) => nPath)).toEqual(["a.js"]);
-    expect(current.items.map(({ nPath }) => nPath)).toEqual(["b.js"]);
-    expect(current.revision).toBe(old.revision + 1);
+    assert.deepEqual(
+      old.items.map(({ nPath }) => nPath),
+      ["a.js"],
+    );
+    assert.deepEqual(
+      current.items.map(({ nPath }) => nPath),
+      ["b.js"],
+    );
+    assert.equal(current.revision, old.revision + 1);
   });
 });

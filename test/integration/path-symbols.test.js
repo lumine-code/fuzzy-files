@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -88,7 +90,7 @@ describe("path completion filename symbols", () => {
     lumine.config.set("fuzzy-files.ignoredNames", []);
     lumine.config.set("fuzzy-files.pathCompletion.normalizeSlashes", true);
     lumine.project.setPaths([rootPath]);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const pack = await lumine.packages.activatePackage("fuzzy-files");
     provider = pack.mainModule.provideAutocomplete();
     editor = await lumine.workspace.open(editorPath);
@@ -152,48 +154,48 @@ describe("path completion filename symbols", () => {
   async function expectFileSuggestion(fixture, quote = '"') {
     const prefix = quotedPath(`./${fixture.basename.slice(0, -4)}`, quote);
     const suggestions = await suggestionsFor(prefix, quote);
-    expect(
+    assert.deepEqual(
       suggestions.map(({ text, displayText, replacementPrefix }) => ({
         text,
         displayText,
         replacementPrefix,
       })),
-    )
-      .withContext(`filename ${JSON.stringify(fixture.basename)} in ${quote}`)
-      .toEqual([
+      [
         {
           text: quotedPath(`./${fixture.basename}`, quote),
           displayText: fixture.basename,
           replacementPrefix: prefix,
         },
-      ]);
+      ],
+      `filename ${JSON.stringify(fixture.basename)} in ${quote}`,
+    );
   }
 
   async function expectDirectorySuggestion(fixture, quote = '"') {
     const prefix = quotedPath(`./${fixture.directory}/ins`, quote);
     const suggestions = await suggestionsFor(prefix, quote);
-    expect(
+    assert.deepEqual(
       suggestions.map(({ text, displayText, replacementPrefix }) => ({
         text,
         displayText,
         replacementPrefix,
       })),
-    )
-      .withContext(`directory ${JSON.stringify(fixture.directory)} in ${quote}`)
-      .toEqual([
+      [
         {
           text: quotedPath(`./${fixture.directory}/inside.txt`, quote),
           displayText: "inside.txt",
           replacementPrefix: prefix,
         },
-      ]);
+      ],
+      `directory ${JSON.stringify(fixture.directory)} in ${quote}`,
+    );
   }
 
   it("indexes real files containing every printable ASCII character allowed by the platform", () => {
-    expect(printableCharacters.length).toBe(windows ? 86 : 94);
+    assert.equal(printableCharacters.length, windows ? 86 : 94);
     const indexedFiles = new Set(lumine.project.getFilePathsForRoot(rootPath));
     for (const filePath of files) {
-      expect(indexedFiles.has(filePath)).withContext(JSON.stringify(filePath)).toBe(true);
+      assert.equal(indexedFiles.has(filePath), true, JSON.stringify(filePath));
     }
   });
 
@@ -222,9 +224,9 @@ describe("path completion filename symbols", () => {
       if (!fixture) continue;
       const prefix = `./item${quote.charCodeAt(0)}`;
       const suggestions = await suggestionsFor(prefix, quote);
-      expect(suggestions[0]?.text).toBe(quotedPath(`./${fixture.basename}`, quote));
-      expect(suggestions[0]?.displayText).toBe(fixture.basename);
-      expect(suggestions[0]?.replacementPrefix).toBe(prefix);
+      assert.equal(suggestions[0]?.text, quotedPath(`./${fixture.basename}`, quote));
+      assert.equal(suggestions[0]?.displayText, fixture.basename);
+      assert.equal(suggestions[0]?.replacementPrefix, prefix);
       await expectFileSuggestion(fixture, quote);
       await expectDirectorySuggestion(fixture, quote);
     }
@@ -234,9 +236,12 @@ describe("path completion filename symbols", () => {
     const basename = "template${name}tail.txt";
     const prefix = "./template";
     const suggestions = await suggestionsFor(prefix, "`");
-    expect(suggestions.map(({ text }) => text)).toEqual(["./template\\${name}tail.txt"]);
-    expect(suggestions[0]?.displayText).toBe(basename);
-    expect(suggestions[0]?.replacementPrefix).toBe(prefix);
+    assert.deepEqual(
+      suggestions.map(({ text }) => text),
+      ["./template\\${name}tail.txt"],
+    );
+    assert.equal(suggestions[0]?.displayText, basename);
+    assert.equal(suggestions[0]?.replacementPrefix, prefix);
     await expectFileSuggestion({ basename }, "`");
   });
 
@@ -282,11 +287,13 @@ describe("path completion filename symbols", () => {
       const suggestions = await suggestionsForLine(`<img src=${quote}${prefix}`, [
         "text.html.basic",
       ]);
-      expect(suggestions.map(({ text }) => text))
-        .withContext(basename)
-        .toEqual([text]);
-      expect(suggestions[0]?.displayText).toBe(basename);
-      expect(suggestions[0]?.replacementPrefix).toBe(prefix);
+      assert.deepEqual(
+        suggestions.map(({ text }) => text),
+        [text],
+        basename,
+      );
+      assert.equal(suggestions[0]?.displayText, basename);
+      assert.equal(suggestions[0]?.replacementPrefix, prefix);
     }
   });
 

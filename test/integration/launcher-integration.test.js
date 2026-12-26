@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -5,9 +7,8 @@ const path = require("node:path");
 describe("fuzzy-files native Launcher flow", () => {
   let main, chooser, host, scratch, selectedPath, background, pane;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "finder-opener-flow-")));
     selectedPath = path.join(scratch, "selected.txt");
     const backgroundPath = path.join(scratch, "background.txt");
@@ -24,13 +25,15 @@ describe("fuzzy-files native Launcher flow", () => {
       fPath: "selected.txt",
       distance: 1,
     };
-    spyOn(main, "loadListSource").and.resolveTo({ items: [item] });
+    const loadListSourceResult = { items: [item] };
+    t.mock.method(main, "loadListSource", async () => loadListSourceResult);
     host = main.ensureFinder();
     await host.show();
     await host.getModel().setQuery("selected:2");
-    spyOn(lumine.application, "openWindow").and.resolveTo();
-    spyOn(lumine.workspace, "openEditorWindow").and.rejectWith(
-      new Error("No native test window requested"),
+    t.mock.method(lumine.application, "openWindow", async () => {});
+    const openEditorWindowFailure = new Error("No native test window requested");
+    t.mock.method(lumine.workspace, "openEditorWindow", () =>
+      Promise.reject(openEditorWindowFailure),
     );
   });
 
@@ -54,42 +57,42 @@ describe("fuzzy-files native Launcher flow", () => {
 
   async function openChooser() {
     const result = await host.getModel().runAction("fuzzy-files:choose-opener");
-    expect(result.status).toBe("success");
+    assert.equal(result.status, "success");
     const record = chooser.pickers.get(lumine.workspace.getMainWindow());
-    expect(record.context.path).toBe(selectedPath);
-    expect(record.context.initialLine).toBe(1);
-    expect(record.context.pane).toBe(pane);
-    expect(record.host.isVisible()).toBe(true);
-    expect(lumine.workspace.getModalTrail()).toEqual(["Files", "Open"]);
+    assert.equal(record.context.path, selectedPath);
+    assert.equal(record.context.initialLine, 1);
+    assert.equal(record.context.pane, pane);
+    assert.equal(record.host.isVisible(), true);
+    assert.deepEqual(lumine.workspace.getModalTrail(), ["Files", "Open"]);
     return record.host;
   }
 
   it("captures the chosen file and line while suspending the finder, then returns through the modal trail", async () => {
     const child = await openChooser();
-    expect(child.getModel().getSelectedItem().id).toBe("text-editor");
-    expect(host.isVisible()).toBe(false);
-    expect(background.getText()).toBe("background\n");
-    expect(lumine.workspace.popModal()).toBe(true);
+    assert.equal(child.getModel().getSelectedItem().id, "text-editor");
+    assert.equal(host.isVisible(), false);
+    assert.equal(background.getText(), "background\n");
+    assert.equal(lumine.workspace.popModal(), true);
     await child.destroy();
 
-    expect(lumine.workspace.getModalTrail()).toEqual(["Files"]);
-    expect(host.isVisible()).toBe(true);
-    expect(host.getModel().getQuery()).toBe("selected:2");
-    expect(lumine.application.openWindow).not.toHaveBeenCalled();
-    expect(lumine.workspace.openEditorWindow).not.toHaveBeenCalled();
+    assert.deepEqual(lumine.workspace.getModalTrail(), ["Files"]);
+    assert.equal(host.isVisible(), true);
+    assert.equal(host.getModel().getQuery(), "selected:2");
+    assert.equal(lumine.application.openWindow.mock.callCount(), 0);
+    assert.equal(lumine.workspace.openEditorWindow.mock.callCount(), 0);
   });
 
   it("opens the explicit file in the original pane at the captured query line", async () => {
     const child = await openChooser();
     const result = await child.getModel().confirmSelection();
 
-    expect(result.status).toBe("success");
+    assert.equal(result.status, "success");
     const editor = pane.getItems().find((item) => item.getPath?.() === selectedPath);
-    expect(editor.getText()).toBe("first\nsecond\nthird\n");
-    expect(editor.getCursorBufferPosition().row).toBe(1);
-    expect(background.getText()).toBe("background\n");
-    expect(lumine.application.openWindow).not.toHaveBeenCalled();
-    expect(lumine.workspace.openEditorWindow).not.toHaveBeenCalled();
-    expect(child.isDestroyed()).toBe(true);
+    assert.equal(editor.getText(), "first\nsecond\nthird\n");
+    assert.equal(editor.getCursorBufferPosition().row, 1);
+    assert.equal(background.getText(), "background\n");
+    assert.equal(lumine.application.openWindow.mock.callCount(), 0);
+    assert.equal(lumine.workspace.openEditorWindow.mock.callCount(), 0);
+    assert.equal(child.isDestroyed(), true);
   });
 });

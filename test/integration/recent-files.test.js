@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const { CompositeDisposable } = require("lumine");
@@ -15,7 +18,7 @@ describe("fuzzy-files recent files", () => {
     lumine.project.setPaths([dir]);
     lumine.config.set("fuzzy-files.recentCount", 10);
     workspaceElement = lumine.views.getView(lumine.workspace);
-    jasmine.attachToDOM(workspaceElement);
+    globalThis.attachToDOM(workspaceElement);
 
     const activation = lumine.packages.startPackage("fuzzy-files");
     const opening = lumine.commands.dispatch(workspaceElement, "fuzzy-files:toggle");
@@ -46,25 +49,25 @@ describe("fuzzy-files recent files", () => {
     return main.selectList;
   }
 
-  it("keeps the query and selected row without loading again when recent history changes", async () => {
+  it("keeps the query and selected row without loading again when recent history changes", async (t) => {
     const list = await showList();
     list.setQuery("txt");
     await lumine.views.getNextUpdatePromise();
     const item = itemNamed("beta.txt");
     await list.selectItem(item);
-    const reload = spyOn(list, "reload").and.callThrough();
-    const load = spyOn(main, "loadListSource").and.callThrough();
-    const loading = spyOn(list, "setLoadingState").and.callThrough();
+    const reload = t.mock.method(list, "reload");
+    const load = t.mock.method(main, "loadListSource");
+    const loading = t.mock.method(list, "setLoadingState");
 
     await main.workspaceState.update("recentlyUsed", [itemNamed("alpha.txt").aPath]);
     await list.recordRecentItem(item);
     await lumine.views.getNextUpdatePromise();
 
-    expect(list.getQuery()).toBe("txt");
-    expect(list.getItemId(list.getSelectedItem())).toBe(list.getItemId(item));
-    expect(reload).not.toHaveBeenCalled();
-    expect(load).not.toHaveBeenCalled();
-    expect(loading).not.toHaveBeenCalled();
+    assert.equal(list.getQuery(), "txt");
+    assert.equal(list.getItemId(list.getSelectedItem()), list.getItemId(item));
+    assert.equal(reload.mock.callCount(), 0);
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(loading.mock.callCount(), 0);
   });
 
   function nextAction() {
@@ -76,61 +79,65 @@ describe("fuzzy-files recent files", () => {
     });
   }
 
-  it("remembers opened files and separates them from the ordinary results", async () => {
+  it("remembers opened files and separates them from the ordinary results", async (t) => {
     const beta = itemNamed("beta.txt");
-    const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
+    const openResult = Promise.resolve();
+    const open = t.mock.method(lumine.workspace, "open", () => openResult);
     const selectList = await showList();
     await selectList.selectItem(beta);
 
     await selectList.runAction("fuzzy-files:open");
 
-    expect(open).toHaveBeenCalled();
-    expect(open.calls.mostRecent().args[0]).toBe(beta.aPath);
-    expect(main.recentlyUsed).toEqual([beta.aPath]);
-    expect(main.workspaceState.get("recentlyUsed", [])).toEqual([beta.aPath]);
+    assert.ok(open.mock.callCount() > 0);
+    assert.equal(open.mock.calls.at(-1).arguments[0], beta.aPath);
+    assert.deepEqual(main.recentlyUsed, [beta.aPath]);
+    assert.deepEqual(main.workspaceState.get("recentlyUsed", []), [beta.aPath]);
 
     await showList();
-    expect(selectList.getDisplayedItems()[0].aPath).toBe(beta.aPath);
+    assert.equal(selectList.getDisplayedItems()[0].aPath, beta.aPath);
     const separator = selectList.getElement().querySelector(".select-list-separator");
-    expect(separator.previousElementSibling.textContent).toContain("beta.txt");
-    expect(separator.nextElementSibling.textContent).not.toContain("beta.txt");
+    assert.ok(separator.previousElementSibling.textContent.includes("beta.txt"));
+    assert.ok(!separator.nextElementSibling.textContent.includes("beta.txt"));
 
     // Under a query the rows are ranked by score, so the recent section
     // stands down. The identifier does not change with it — the list decides
     // when the section applies, not the identity of the items in it.
     await selectList.setQuery("alpha");
-    expect(selectList.getItemId(beta)).toBe(beta.aPath);
-    expect(selectList.getElement().querySelector(".select-list-separator")).toBeNull();
+    assert.equal(selectList.getItemId(beta), beta.aPath);
+    assert.equal(selectList.getElement().querySelector(".select-list-separator"), null);
 
     selectList.getQueryEditor().setText("");
     await lumine.views.getNextUpdatePromise();
     await lumine.commands.dispatch(workspaceElement, "fuzzy-files:clear-recent");
     await lumine.views.getNextUpdatePromise();
-    expect(main.recentlyUsed).toEqual([]);
-    expect(selectList.getElement().querySelector(".select-list-separator")).toBeNull();
+    assert.deepEqual(main.recentlyUsed, []);
+    assert.equal(selectList.getElement().querySelector(".select-list-separator"), null);
   });
 
-  it("records the file for every action over it, not only an open", async () => {
+  it("records the file for every action over it, not only an open", async (t) => {
     const gamma = itemNamed("gamma.txt");
-    const openExternal = jasmine.createSpy("openExternal");
+    const openExternal = t.mock.fn();
     provide("open-external", {
       openExternal,
-      showInFolder: jasmine.createSpy("showInFolder"),
+      showInFolder: t.mock.fn(),
     });
     const selectList = await showList();
     await selectList.selectItem(gamma);
 
     await selectList.runAction("fuzzy-files:open-external");
 
-    expect(openExternal).toHaveBeenCalledWith(gamma.aPath);
-    expect(main.recentlyUsed).toEqual([gamma.aPath]);
+    assert.ok(
+      openExternal.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [gamma.aPath])),
+    );
+    assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
 
-  it("opens a Ctrl-Alt-clicked file externally without also opening it in the editor", async () => {
+  it("opens a Ctrl-Alt-clicked file externally without also opening it in the editor", async (t) => {
     const alpha = itemNamed("alpha.txt");
     const gamma = itemNamed("gamma.txt");
-    const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
-    const openExternal = jasmine.createSpy("openExternal");
+    const openResult2 = Promise.resolve();
+    const open = t.mock.method(lumine.workspace, "open", () => openResult2);
+    const openExternal = t.mock.fn();
     provide("open-external", { openExternal });
     const selectList = await showList();
     await selectList.selectItem(alpha);
@@ -149,15 +156,18 @@ describe("fuzzy-files recent files", () => {
     );
     await action;
 
-    expect(openExternal).toHaveBeenCalledWith(gamma.aPath);
-    expect(open).not.toHaveBeenCalled();
-    expect(main.recentlyUsed).toEqual([gamma.aPath]);
+    assert.ok(
+      openExternal.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [gamma.aPath])),
+    );
+    assert.equal(open.mock.callCount(), 0);
+    assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
 
-  it("opens the chooser for the Alt-clicked file even without an external service", async () => {
+  it("opens the chooser for the Alt-clicked file even without an external service", async (t) => {
     const gamma = itemNamed("gamma.txt");
-    const open = spyOn(lumine.workspace, "open").and.returnValue(Promise.resolve());
-    const choose = jasmine.createSpy("choose opener").and.resolveTo();
+    const openResult3 = Promise.resolve();
+    const open = t.mock.method(lumine.workspace, "open", () => openResult3);
+    const choose = t.mock.fn(async () => {});
     provide("launcher", { open: choose });
     const selectList = await showList();
     const index = selectList.getDisplayedItems().findIndex((item) => item.aPath === gamma.aPath);
@@ -169,23 +179,28 @@ describe("fuzzy-files recent files", () => {
     );
     const result = await action;
 
-    expect(result.command).toBe("fuzzy-files:choose-opener");
-    expect(choose).toHaveBeenCalledTimes(1);
-    expect(choose.calls.mostRecent().args[0].path).toBe(gamma.aPath);
-    expect(open).not.toHaveBeenCalled();
-    expect(main.recentlyUsed).toEqual([]);
+    assert.equal(result.command, "fuzzy-files:choose-opener");
+    assert.equal(choose.mock.callCount(), 1);
+    assert.equal(choose.mock.calls.at(-1).arguments[0].path, gamma.aPath);
+    assert.equal(open.mock.callCount(), 0);
+    assert.deepEqual(main.recentlyUsed, []);
   });
 
-  it("records a file it trashed, since the trash is where it is put back from", async () => {
+  it("records a file it trashed, since the trash is where it is put back from", async (t) => {
     const gamma = itemNamed("gamma.txt");
-    spyOn(lumine.shell, "trashItem").and.returnValue(Promise.resolve());
+    const trashItemResult = Promise.resolve();
+    t.mock.method(lumine.shell, "trashItem", () => trashItemResult);
     const selectList = await showList();
     await selectList.selectItem(gamma);
 
     await selectList.runAction("fuzzy-files:trash");
 
-    expect(lumine.shell.trashItem).toHaveBeenCalledWith(gamma.aPath);
-    expect(main.recentlyUsed).toEqual([gamma.aPath]);
+    assert.ok(
+      lumine.shell.trashItem.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [gamma.aPath]),
+      ),
+    );
+    assert.deepEqual(main.recentlyUsed, [gamma.aPath]);
   });
 
   it("drops one file from the section without closing the list", async () => {
@@ -197,9 +212,9 @@ describe("fuzzy-files recent files", () => {
 
     await selectList.runAction("select-list:remove-recent");
 
-    expect(main.recentlyUsed).toEqual([itemNamed("gamma.txt").aPath]);
-    expect(main.selectListHost.isVisible()).toBe(true);
-    expect(selectList.getSelectedItem().aPath).toBe(beta.aPath);
+    assert.deepEqual(main.recentlyUsed, [itemNamed("gamma.txt").aPath]);
+    assert.equal(main.selectListHost.isVisible(), true);
+    assert.equal(selectList.getSelectedItem().aPath, beta.aPath);
   });
 
   it("offers the action only while a recent file is selected", async () => {
@@ -209,12 +224,12 @@ describe("fuzzy-files recent files", () => {
 
     await selectList.selectItem(beta);
     let actions = selectList.getAvailableActions().map((action) => action.command);
-    expect(actions).toContain("select-list:remove-recent");
+    assert.ok(actions.includes("select-list:remove-recent"));
 
     await selectList.selectItem(itemNamed("alpha.txt"));
     actions = selectList.getAvailableActions().map((action) => action.command);
-    expect(actions).not.toContain("select-list:remove-recent");
-    expect(actions).toContain("fuzzy-files:open-external");
+    assert.ok(!actions.includes("select-list:remove-recent"));
+    assert.ok(actions.includes("fuzzy-files:open-external"));
   });
 
   it("caps recent files at the configured count", async () => {
@@ -223,7 +238,10 @@ describe("fuzzy-files recent files", () => {
     await main.selectList.recordRecentItem(itemNamed("beta.txt"));
     await main.selectList.recordRecentItem(itemNamed("gamma.txt"));
 
-    expect(main.recentlyUsed).toEqual([itemNamed("gamma.txt").aPath, itemNamed("beta.txt").aPath]);
+    assert.deepEqual(main.recentlyUsed, [
+      itemNamed("gamma.txt").aPath,
+      itemNamed("beta.txt").aPath,
+    ]);
   });
 
   it("loads persisted project recents after package reactivation", async () => {
@@ -232,16 +250,16 @@ describe("fuzzy-files recent files", () => {
     await lumine.packages.deactivatePackage("fuzzy-files");
     main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
 
-    expect(main.recentlyUsed).toEqual([betaPath]);
+    assert.deepEqual(main.recentlyUsed, [betaPath]);
   });
   it("projects stored history changes into the existing list and persists the next use", async () => {
     const list = main.selectList;
     const restored = itemNamed("beta.txt").aPath;
     await main.workspaceState.update("recentlyUsed", [restored]);
-    expect(main.selectList).toBe(list);
-    expect(list.getRecentItemIds()).toEqual([restored]);
+    assert.equal(main.selectList, list);
+    assert.deepEqual(list.getRecentItemIds(), [restored]);
     await list.recordRecentItem(itemNamed("alpha.txt"));
-    expect(main.workspaceState.get("recentlyUsed", [])).toEqual([
+    assert.deepEqual(main.workspaceState.get("recentlyUsed", []), [
       list.getItemId(itemNamed("alpha.txt")),
       restored,
     ]);
@@ -255,13 +273,13 @@ describe("fuzzy-files recent files", () => {
       const second = itemNamed("beta.txt");
       const ids = [local.getItemId(second), local.getItemId(first)];
       await Promise.all([local.recordRecentItem(first), remote.recordRecentItem(second)]);
-      expect(main.workspaceState.get("recentlyUsed")).toEqual(ids);
-      expect(local.getRecentItemIds()).toEqual(ids);
-      expect(remote.getRecentItemIds()).toEqual(ids);
+      assert.deepEqual(main.workspaceState.get("recentlyUsed"), ids);
+      assert.deepEqual(local.getRecentItemIds(), ids);
+      assert.deepEqual(remote.getRecentItemIds(), ids);
       await local.removeRecentItem(ids[1]);
-      expect(main.workspaceState.get("recentlyUsed")).toEqual([ids[0]]);
+      assert.deepEqual(main.workspaceState.get("recentlyUsed"), [ids[0]]);
       await remote.clearRecentItems();
-      expect(main.workspaceState.get("recentlyUsed")).toEqual([]);
+      assert.deepEqual(main.workspaceState.get("recentlyUsed"), []);
     } finally {
       await lumine.workspace.closeEditorWindow(extra);
     }

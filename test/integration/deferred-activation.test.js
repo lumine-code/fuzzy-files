@@ -1,7 +1,9 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
 
 const PACKAGE_NAME = "fuzzy-files";
-const PACKAGE_PATH = path.join(__dirname, "..");
+const PACKAGE_PATH = path.join(__dirname, "../..");
 
 describe("fuzzy-files bootstrap activation", () => {
   let pack;
@@ -12,7 +14,7 @@ describe("fuzzy-files bootstrap activation", () => {
       await lumine.packages.unloadPackage(PACKAGE_NAME);
     }
     workspaceElement = lumine.views.getView(lumine.workspace);
-    jasmine.attachToDOM(workspaceElement);
+    globalThis.attachToDOM(workspaceElement);
     pack = await lumine.packages.startPackage(PACKAGE_PATH);
   });
 
@@ -23,18 +25,18 @@ describe("fuzzy-files bootstrap activation", () => {
   });
 
   it("activates its command facade before the finder is opened", () => {
-    expect(lumine.packages.getPackageLifecycleState(PACKAGE_NAME)).toBe("active");
-    expect(pack.mainModule).not.toBeNull();
-    expect(pack.mainActivated).toBe(true);
-    expect(pack.mainModule.selectListHost).toBeNull();
+    assert.equal(lumine.packages.getPackageLifecycleState(PACKAGE_NAME), "active");
+    assert.notEqual(pack.mainModule, null);
+    assert.equal(pack.mainActivated, true);
+    assert.equal(pack.mainModule.selectListHost, null);
   });
 
   it("creates the finder when its command is used", async () => {
     await lumine.commands.dispatch(workspaceElement, "fuzzy-files:toggle");
 
-    expect(lumine.packages.getPackageLifecycleState(PACKAGE_NAME)).toBe("active");
-    expect(pack.mainActivated).toBe(true);
-    expect(pack.mainModule.selectListHost.isVisible()).toBe(true);
+    assert.equal(lumine.packages.getPackageLifecycleState(PACKAGE_NAME), "active");
+    assert.equal(pack.mainActivated, true);
+    assert.equal(pack.mainModule.selectListHost.isVisible(), true);
     pack.mainModule.selectListHost.hide();
   });
 });
