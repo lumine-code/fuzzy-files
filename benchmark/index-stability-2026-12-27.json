@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-27",
+  "platform": "Windows x64",
+  "baseline": "05d76b7bc723c7685f7d173c7c638681d459bd38",
+  "updated": "8d04aed8b14d82e5c779d77ab4ba50e81948713e",
+  "coreIndex": "ef52f0be019b8ca70e6a0e014f87d760a9e81fe3",
+  "method": [
+    "Each trial used an isolated Electron renderer, the real fuzzy-files package and an already enumerated array of synthetic absolute paths under 2500 folders. No disk crawl or package activation is included.",
+    "Measurements use milliseconds through model publication and forced layout. Each trial opened the list, ran an initial se query, reopened four times and timed three 14-query sequences. First-open timing includes starting the metadata worker. System load varied during local development.",
+    "Checks compare ordered relative path lists for sear, rbuf, filei and the empty query using their counts and SHA-256 prefixes.",
+    "Memory samples measure used heap in the metadata worker after explicit garbage collection. Each group added and removed 30000 distinct paths with no intermediate snapshots. The last snapshot was empty.",
+    "Separate live checks used a 2200-file Git branch, an offline package with 1500 source files, 40 open/close cycles, and 10 root removal cycles with 16 file aliases. No project watch handles remained after removal."
+  ],
+  "queries": ["s", "se", "sea", "sear", "s", "", "r", "rb", "rbuf", "r", "", "fi", "filei", ""],
+  "sizes": {
+    "100000": {
+      "order": ["new", "old", "old", "new"],
+      "checks": [
+        [10000, "76815b8d4dc34d45"],
+        [10000, "323c0cbb40ca7a70"],
+        [10000, "aa2532c3e928099a"],
+        [100000, "fb64d09752e264eb"]
+      ],
+      "old": {
+        "medians": {
+          "prepare": 701.3,
+          "open": 832.65,
+          "firstQuery": 312.9,
+          "reopen": 21.05,
+          "query": 31.95
+        },
+        "firstOpens": [716.3, 949]
+      },
+      "new": {
+        "medians": {
+          "prepare": 273.15,
+          "open": 400.7,
+          "firstQuery": 270.15,
+          "reopen": 23.45,
+          "query": 30.95
+        },
+        "firstOpens": [395.1, 406.3]
+      }
+    },
+    "500000": {
+      "order": ["new", "old", "old", "new"],
+      "checks": [
+        [50000, "bb909148e5b3e1d3"],
+        [50000, "9b75a369c517fcaa"],
+        [50000, "9a263360e81c9529"],
+        [500000, "c3054f42c85b641e"]
+      ],
+      "old": {
+        "medians": {
+          "prepare": 2872.05,
+          "open": 3621.1,
+          "firstQuery": 1542.7,
+          "reopen": 25.7,
+          "query": 101.3
+        },
+        "firstOpens": [3614.3, 3627.9]
+      },
+      "new": {
+        "medians": {
+          "prepare": 1570.15,
+          "open": 2227.6,
+          "firstQuery": 1617.55,
+          "reopen": 28.55,
+          "query": 90
+        },
+        "firstOpens": [1989.8, 2465.4]
+      }
+    }
+  },
+  "retainedHeapBytes": [
+    {
+      "version": "old",
+      "values": [4725488, 8671832, 12448240, 16880352, 20003680]
+    },
+    {
+      "version": "new",
+      "values": [4731392, 4858968, 4859560, 4860736, 4861160]
+    }
+  ]
+}
