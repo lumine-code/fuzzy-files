@@ -307,6 +307,22 @@ describe("fuzzy-files as a file-index consumer", () => {
     assert.equal(build.mock.callCount(), 0);
   });
 
+  it("releases hidden list rows when the project closes", async () => {
+    await activate();
+    const host = main.ensureFinder();
+    const list = host.getModel();
+    await main.materialize();
+    assert.equal(list.getItemCount(), 3);
+    await host.hide();
+    indexed = [];
+    lumine.project.setPaths([]);
+    await main.whenPrepared();
+    assert.equal(main.itemsByPath.size, 0);
+    assert.deepEqual(main.items, []);
+    assert.equal(list.getItemCount(), 0);
+    assert.equal(list.getSelectedItem(), null);
+  });
+
   it("includes index changes that arrive while the opening snapshot is being prepared", async (t) => {
     await activate("fuzzy-files:clear-recent");
     const host = main.ensureFinder(),

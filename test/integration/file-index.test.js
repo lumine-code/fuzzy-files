@@ -255,6 +255,41 @@ describe("file metadata worker", () => {
     );
   });
 
+  it("keeps only live additions across bursts between snapshots", async () => {
+    create();
+    const old = file("retired.js"),
+      stable = file("stable.js");
+    await index.apply([old, stable], []);
+    const previous = await index.snapshot(null);
+    assert.equal(await index.tail, undefined);
+    await index.apply([], [old]);
+    for (let i = 0; i < 4; i++) {
+      const batch = Array.from({ length: 2100 }, (_, j) => file(`branch-${i}/${j}.js`));
+      await index.apply(batch, []);
+      await index.apply([], batch);
+    }
+    await index.apply([old], []);
+    const current = await index.snapshot(null, previous);
+    assert.deepEqual(
+      current.items.map((item) => item.aPath),
+      [old, stable],
+    );
+    assert.equal(current.items[1], previous.items[1]);
+    assert.equal(index.slots.length, 2101);
+  });
+
+  it("preserves normalized display paths and keys for alternate source spellings", async () => {
+    create();
+    const key = root + path.sep + "nested" + path.sep + ".." + path.sep + "file.js";
+    await index.apply([key], []);
+    const item = index.items.get(key);
+    assert.equal(item.aPath, file("file.js"));
+    assert.equal(item.fPath, "file.js");
+    assert.equal(item.nPath, "file.js");
+    await index.apply([], [key]);
+    assert.equal(index.items.size, 0);
+  });
+
   it("applies every removal before additions even when a delta spans batches", async () => {
     create();
     const paths = Array.from({ length: 2050 }, (_, i) => file(`file-${i}.js`));
