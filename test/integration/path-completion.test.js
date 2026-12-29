@@ -417,6 +417,23 @@ describe("fuzzy-files", () => {
       }
     });
 
+    it("uses a window media URL only for the thumbnail and inserts the relative path", async () => {
+      lumine.config.set("fuzzy-files.pathCompletion.enableHtmlSupport", true);
+      lumine.config.set("fuzzy-files.pathCompletion.imagePreview", true);
+      const [suggestion] = await suggestionsFor(
+        '<img src="image',
+        [0, Infinity],
+        ["text.html.basic"],
+      );
+      assert.equal(suggestion.text, "../somedir/image.png");
+      const template = document.createElement("template");
+      template.innerHTML = suggestion.iconHTML;
+      assert.equal(
+        template.content.querySelector("img").getAttribute("src"),
+        lumine.application.getMediaURL(projectDirectory.resolve("somedir/image.png")),
+      );
+    });
+
     it("accepts whitespace around HTML path attribute assignments", async () => {
       lumine.config.set("fuzzy-files.pathCompletion.enableHtmlSupport", true);
       for (const line of ['<img src = "matching', "<a href = 'matching"]) {
