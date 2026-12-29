@@ -270,6 +270,62 @@ describe("fuzzy-files item actions", () => {
     assert.equal(open.mock.calls.at(-1).arguments[1].initialLine, 6);
   });
 
+  it("parses a trailing line after a literal colon without truncating the path", () => {
+    assert.deepEqual(main.parseQuery("source:id/file.js:7"), {
+      text: "source:id/file.js",
+      data: { initialLine: 6 },
+    });
+    assert.deepEqual(main.parseQuery("source:id/file.js"), { text: "source:id/file.js", data: {} });
+    assert.deepEqual(main.parseQuery("source:id/file.js:"), {
+      text: "source:id/file.js",
+      data: {},
+    });
+  });
+
+  for (const mode of ["open", "split"]) {
+    it("does not " + mode + " after the picker is cancelled during a path check", async (t) => {
+      const fs = require("node:fs");
+      const pending = Promise.withResolvers();
+      const stat = t.mock.method(fs.promises, "stat", () => pending.promise);
+      const opened = t.mock.method(lumine.workspace, "open", async () => {});
+      const controller = new AbortController();
+      const request = main.performAction(
+        mode,
+        { side: "right" },
+        {
+          item: { aPath: __filename },
+          signal: controller.signal,
+        },
+      );
+      controller.abort();
+      pending.resolve({ isFile: () => true });
+      await request;
+      assert.equal(stat.mock.callCount(), 1);
+      assert.equal(opened.mock.callCount(), 0);
+    });
+  }
+
+  it("uses the displayed project path and only the trailing line when pasting absolute paths", (t) => {
+    const path = require("node:path");
+    const relative = path.join("7", "file7.js");
+    const absolute = path.join(__dirname, relative);
+    const index = main.ensureFileIndex();
+    const saved = index.roots;
+    t.after(() => (index.roots = saved));
+    index.roots = [
+      { path: path.dirname(__dirname), paths: [path.dirname(__dirname)] },
+      { path: __dirname, paths: [__dirname] },
+    ];
+    const probe = t.mock.method(lumine.project, "relativizePath");
+    for (const roots of [1, 2]) {
+      main.projectCount = roots;
+      const text = roots === 1 ? relative : path.join(path.basename(__dirname), relative);
+      assert.deepEqual(main.parseQuery(absolute + ":7"), { text, data: { initialLine: 6 } });
+      assert.deepEqual(main.parseQuery(absolute), { text, data: {} });
+    }
+    assert.equal(probe.mock.callCount(), 0);
+  });
+
   it("preserves the cursor when reopening a file without a line suffix", async (t) => {
     const editor = await lumine.workspace.open(__filename);
     editor.setCursorBufferPosition([6, 3]);
