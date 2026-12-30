@@ -55,6 +55,16 @@ describe("the shared finder and path-completion source", () => {
     });
   }
 
+  function pythonRequest(text) {
+    editor.setText(text);
+    editor.setCursorBufferPosition([0, Infinity]);
+    return provider.getSuggestions({
+      editor,
+      bufferPosition: editor.getCursorBufferPosition(),
+      scopeDescriptor: { getScopesArray: () => ["source.python"] },
+    });
+  }
+
   function emit(added, removed = []) {
     paths = paths.filter((file) => !removed.includes(file)).concat(added);
     for (const callback of callbacks) callback({ added, removed, indexing: false });
@@ -68,13 +78,63 @@ describe("the shared finder and path-completion source", () => {
   it("does not read completion text for a document without a relative path", async (t) => {
     const untitled = await lumine.workspace.open();
     const read = t.mock.method(untitled, "getTextInRange");
+    const load = t.mock.method(provider, "importProvider");
     try {
       assert.deepEqual(await request("require('./asset", untitled), []);
       assert.equal(read.mock.callCount(), 0);
+      assert.equal(load.mock.callCount(), 0);
       assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
     } finally {
       untitled.destroy();
     }
+  });
+
+  for (const keyword of ["import", "from"]) {
+    it("keeps ordinary words cold until Python " + keyword + " has a separator", async (t) => {
+      paths = [path.join(root, "asset.py")];
+      const load = t.mock.method(provider, "importProvider");
+      for (const text of ["    scalex", "\tzażółć_2", keyword]) {
+        assert.deepEqual(await pythonRequest(text), []);
+      }
+      assert.equal(load.mock.callCount(), 0);
+      assert.equal(main.indexSubscription, null);
+      const [suggestion] = await pythonRequest("    " + keyword + " ass");
+      assert.equal(load.mock.callCount(), 1);
+      assert.equal(suggestion.text, "asset");
+      assert.equal(suggestion.replacementPrefix, "ass");
+    });
+  }
+
+  for (const prefixes of [["^as"], undefined]) {
+    it("honors a custom scope " + (prefixes ? "matching a word" : "without a prefix"), async () => {
+      assert.deepEqual(await pythonRequest("asset"), []);
+      const scope = { scopes: "source.python" };
+      if (prefixes) scope.prefixes = prefixes;
+      lumine.config.set("fuzzy-files.pathCompletion.scopes", [scope]);
+      const suggestions = await pythonRequest("asset");
+      const asset = suggestions.find((item) => item.displayText === "asset.png");
+      assert.equal(asset.replacementPrefix, prefixes ? "set" : "");
+    });
+  }
+
+  it("rechecks the context limit if it shrinks during import", async (t) => {
+    const load = t.mock.method(provider, "importProvider");
+    const pending = pythonRequest("import ass");
+    assert.equal(load.mock.callCount(), 1);
+    lumine.config.set("fuzzy-files.pathCompletion.maximumContextLength", 5);
+    assert.deepEqual(await pending, []);
+    assert.equal(main.indexSubscription, null);
+  });
+
+  it("uses scopes added during import with the original line read", async (t) => {
+    const read = t.mock.method(editor, "getTextInRange");
+    const pending = pythonRequest("find:asset");
+    lumine.config.set("fuzzy-files.pathCompletion.scopes", [
+      { scopes: "source.python", prefixes: "^find:" },
+    ]);
+    const [suggestion] = await pending;
+    assert.equal(suggestion.displayText, "asset.png");
+    assert.equal(read.mock.callCount(), 1);
   });
 
   it("retains the best ten in stable order and rewrites only those insertions", async (t) => {

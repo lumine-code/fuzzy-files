@@ -1,5 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
+
 describe("lazy path completion imports", () => {
   let main, provider, editor;
 
@@ -8,7 +10,10 @@ describe("lazy path completion imports", () => {
     globalThis.attachToDOM(lumine.workspace.getElement());
     main = (await lumine.packages.activatePackage("fuzzy-files")).mainModule;
     provider = main.provideAutocomplete();
-    editor = await lumine.workspace.open();
+    const root = globalThis.createTempDirectory("fuzzy-files-lazy-");
+    editor = await lumine.workspace.open(path.join(root, "current.txt"));
+    editor.setText("./asset");
+    editor.setCursorBufferPosition([0, Infinity]);
   });
 
   afterEach(async () => {
@@ -55,6 +60,7 @@ describe("lazy path completion imports", () => {
     t.mock.method(provider, "importProvider", () => importProviderResult);
     t.mock.method(main, "observeIndex");
     const pending = provider.getSuggestions(request());
+    assert.equal(provider.importProvider.mock.callCount(), 1);
     await lumine.packages.deactivatePackage("fuzzy-files");
     // A loader that never finishes must not keep the retired completion alive.
     const retired = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve))]);
@@ -75,6 +81,7 @@ describe("lazy path completion imports", () => {
     );
     t.mock.method(provider, "importProvider", () => importProviderResult2);
     const pending = provider.getSuggestions(request());
+    assert.equal(provider.importProvider.mock.callCount(), 1);
     editor.destroy();
     release();
     assert.deepEqual(await pending, []);
@@ -90,6 +97,7 @@ describe("lazy path completion imports", () => {
     t.mock.method(provider, "importProvider", () => importProviderResult3);
     const controller = new AbortController();
     const pending = provider.getSuggestions(request(controller.signal));
+    assert.equal(provider.importProvider.mock.callCount(), 1);
     controller.abort();
     release();
     assert.deepEqual(await pending, []);
