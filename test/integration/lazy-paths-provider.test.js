@@ -31,6 +31,87 @@ describe("lazy path completion imports", () => {
     };
   }
 
+  it("keeps the first parser import out of expressions, calls and numeric tables", async (t) => {
+    const load = t.mock.method(provider, "importProvider");
+    const previous = t.mock.method(editor, "getTextInRange");
+    for (const text of [
+      "   αλγεβρα",
+      "let name = αλγεβρα + score.total",
+      "const total = a < b && c > d",
+      "result = table[0].mean(variance",
+      "values = " + Array.from({ length: 500 }, (_, i) => i).join(", "),
+      "    # an ordinary comment",
+      "cost = a / b",
+      "array[i] = paths.join(user",
+    ]) {
+      editor.setText(text);
+      editor.setCursorBufferPosition([0, Infinity]);
+      const calls = previous.mock.callCount();
+      assert.deepEqual(await provider.getSuggestions(request()), []);
+      assert.equal(previous.mock.callCount() - calls, 1);
+      assert.equal(load.mock.callCount(), 0, text.slice(0, 40));
+    }
+  });
+
+  it("ignores an aborted request even if a custom rule is added before it settles", async (t) => {
+    const load = t.mock.method(provider, "importProvider");
+    editor.setText("find:asset");
+    editor.setCursorBufferPosition([0, Infinity]);
+    const controller = new AbortController();
+    const pending = provider.getSuggestions(request(controller.signal));
+    lumine.config.set("fuzzy-files.pathCompletion.scopes", [
+      { scopes: "source.js", prefixes: ["^find:"] },
+    ]);
+    controller.abort();
+    assert.deepEqual(await pending, []);
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(main.indexSubscription, null);
+  });
+
+  it("retains the relative, quoted and language-specific triggers before the first import", async (t) => {
+    const load = t.mock.method(provider, "loadProvider", async () => null);
+    for (const text of [
+      "./assets",
+      "../dist",
+      "x = ..\\src",
+      "require('module",
+      'import "library',
+      "import(`part",
+      " @import'theme",
+      "require'common",
+      "define(['dep",
+      "include_once('relative",
+      'require_once "doc',
+      "src = 'asset",
+      "define ['dep",
+      "source.lazy = import('./module",
+      "@import url(images",
+      "#include <header",
+      "  #INCLUDE\t<dir",
+      " @IMPORT theme",
+      "background:URL(icon",
+      " import project.",
+      "  from\tsource",
+      'href="docs',
+      "open('../file",
+      "@import('path",
+    ]) {
+      editor.setText(text);
+      editor.setCursorBufferPosition([0, Infinity]);
+      const previous = load.mock.callCount();
+      await provider.getSuggestions(request());
+      assert.equal(load.mock.callCount() - previous, 1, text);
+    }
+    lumine.config.set("fuzzy-files.pathCompletion.scopes", [
+      { scopes: "source.js", prefixes: ["^foo="] },
+    ]);
+    editor.setText("foo=abc");
+    editor.setCursorBufferPosition([0, Infinity]);
+    const previous = load.mock.callCount();
+    await provider.getSuggestions(request());
+    assert.equal(load.mock.callCount() - previous, 1, "custom path prefix");
+  });
+
   it("publishes metadata synchronously and shares the first native import", async (t) => {
     assert.equal(provider.scopeSelector, "*");
     assert.equal(provider.suggestionPriority, 3);
