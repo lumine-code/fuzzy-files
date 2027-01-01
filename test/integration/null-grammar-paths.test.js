@@ -56,6 +56,7 @@ describe("path completion document ownership", () => {
     const mockResult = new Promise((resolve) => (release = resolve));
     source.whenPrepared.mock.mockImplementation(() => mockResult);
     const ranked = t.mock.method(provider, "suggestionsForScope");
+    const scanned = t.mock.method(provider, "candidatesForScope");
     const pending = provider.getSuggestions(request());
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
@@ -65,6 +66,7 @@ describe("path completion document ownership", () => {
     release();
     assert.deepEqual(await pending, []);
     assert.equal(ranked.mock.callCount(), resumed);
+    assert.equal(scanned.mock.callCount(), 1);
   });
 
   it("does not score the index after its caller cancels", async (t) => {
@@ -72,12 +74,14 @@ describe("path completion document ownership", () => {
     const mockResult2 = new Promise((resolve) => (release = resolve));
     source.whenPrepared.mock.mockImplementation(() => mockResult2);
     t.mock.method(provider, "suggestionsForScope");
+    const scanned = t.mock.method(provider, "candidatesForScope");
     const controller = new AbortController();
     const pending = provider.getSuggestions(request(controller.signal));
     controller.abort();
     release();
     assert.deepEqual(await pending, []);
     assert.equal(provider.suggestionsForScope.mock.callCount(), 0);
+    assert.equal(scanned.mock.callCount(), 0);
   });
 
   it("does not revive a pre-None lazy import after the same grammar returns", async (t) => {

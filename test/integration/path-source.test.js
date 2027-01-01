@@ -70,6 +70,193 @@ describe("the shared finder and path-completion source", () => {
     for (const callback of callbacks) callback({ added, removed, indexing: false });
   }
 
+  async function prepareMany() {
+    paths.push(
+      ...Array.from({ length: 2048 }, (_, i) => path.join(root, "docs", "row-" + i + ".md")),
+    );
+    await provider.loadProvider();
+    main.observeIndex();
+    await main.whenPrepared();
+    assert.equal(main.itemsByPath.size, paths.length);
+    return main.fileIndex;
+  }
+
+  it("uses the prepared index for large path requests and returns only the best rows", async (t) => {
+    const names = Array.from({ length: 32 }, (_, i) => "asset-" + (99 - i) + ".js");
+    paths = names.map((name) => path.join(root, name));
+    paths.push(path.join(root, "asset.js"));
+    const index = await prepareMany();
+    const send = t.mock.method(index, "request");
+    const scan = t.mock.method(main.itemsByPath, "values");
+    const results = await request("require('./asset");
+    assert.equal(scan.mock.callCount(), 0);
+    assert.deepEqual(
+      results.map((r) => r.displayText),
+      ["asset.js", ...names.slice(0, 9)],
+    );
+    assert.equal(results[0].text, "./asset");
+    assert.equal(results[0].replacementPrefix, "./asset");
+    const reads = send.mock.calls.filter((call) => call.arguments[0] === "matchPaths");
+    assert.equal(reads.length, 1);
+    assert.equal((await reads[0].result).length, 10);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
+  });
+
+  it("retries a path lookup if the worker reply belongs to a previous index revision", async (t) => {
+    const index = await prepareMany();
+    const send = index.request;
+    let reads = 0;
+    t.mock.method(index, "request", async function (type, data) {
+      const result = await send.call(this, type, data);
+      if (type === "matchPaths" && ++reads === 1) {
+        emit([path.join(root, "asset-final.js")], [path.join(root, "asset.png")]);
+      }
+      return result;
+    });
+    const results = await request("require('./asset");
+    assert.deepEqual(
+      results.map((r) => r.text),
+      ["./asset-final"],
+    );
+    assert.equal(reads, 2);
+    assert.equal(lumine.project.observeFilePaths.mock.callCount(), 1);
+  });
+
+  it("applies insertion rewrites only after all matching scopes agree on the index", async (t) => {
+    const index = await prepareMany();
+    const loaded = await provider.loadProvider();
+    const first = t.mock.fn(() => ".first");
+    const second = t.mock.fn(() => ".second");
+    loaded.scopes = [first, second].map((rewrite) => ({
+      scopes: "*",
+      pathSyntax: true,
+      replaceOnInsert: [["\\.(png|js)$", rewrite]],
+    }));
+    const send = index.request;
+    let reads = 0;
+    t.mock.method(index, "request", async function (type, data) {
+      const result = await send.call(this, type, data);
+      if (type === "matchPaths" && ++reads === 2) {
+        emit([path.join(root, "asset-final.js")], [path.join(root, "asset.png")]);
+      }
+      return result;
+    });
+    const results = await request("// ./asset");
+    assert.deepEqual(
+      results.map((r) => r.text),
+      ["./asset-final.first", "./asset-final.second"],
+    );
+    assert.equal(first.mock.callCount(), 1);
+    assert.equal(second.mock.callCount(), 1);
+  });
+
+  it("does not revive candidates removed by a change in ignored names", async (t) => {
+    const index = await prepareMany();
+    const send = index.request;
+    t.mock.method(index, "request", async function (type, data) {
+      const result = await send.call(this, type, data);
+      if (type === "matchPaths") lumine.config.set("fuzzy-files.ignoredNames", ["*.png"]);
+      return result;
+    });
+    assert.deepEqual(await request("// ./asset"), []);
+    assert.ok(main.fileIndex !== index, "the previous file index was retired");
+    assert.equal(main.itemsByPath.has(path.join(root, "asset.png")), false);
+  });
+
+  it("cancels a queued scan and releases the active caller while the worker is busy", async (t) => {
+    const index = await prepareMany();
+    const original = index.request;
+    const first = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let scans = 0;
+    t.mock.method(index, "request", async function (type, data) {
+      if (type === "matchPaths" && ++scans === 1) {
+        first.resolve(true);
+        await release.promise;
+      }
+      return original.call(this, type, data);
+    });
+    const a = request("// ./unused");
+    try {
+      assert.equal(await Promise.race([first.promise, a.then(() => false)]), true);
+      const queued = request("// ./unused2");
+      assert.deepEqual(await a, []);
+      await new Promise((resolve) => setImmediate(resolve));
+      const last = request("// ./asset");
+      assert.deepEqual(await queued, []);
+      assert.equal(scans, 1);
+      release.resolve();
+      const results = await last;
+      assert.deepEqual(
+        results.map((r) => r.text),
+        ["./asset.png"],
+      );
+      assert.equal(scans, 2);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it("keeps a failed completion independent of the picker and later lookups", async (t) => {
+    const index = await prepareMany();
+    const original = index.request;
+    let reject = true;
+    t.mock.method(index, "request", async function (type, data) {
+      if (type === "matchPaths" && reject) {
+        reject = false;
+        throw new Error("failed path lookup");
+      }
+      return original.call(this, type, data);
+    });
+    await assert.rejects(request("// ./asset"), /failed path lookup/);
+    const snapshot = await main.loadListSource();
+    assert.equal(snapshot.items.length, paths.length);
+    assert.deepEqual(
+      (await request("// ./asset")).map((r) => r.text),
+      ["./asset.png"],
+    );
+  });
+
+  it("retires a completion on path configuration changes before insertion rewriting", async (t) => {
+    const index = await prepareMany();
+    const rewrite = t.mock.fn(() => ".js");
+    const loaded = await provider.loadProvider();
+    loaded.scopes = [{ scopes: "*", pathSyntax: true, replaceOnInsert: [["\\.png$", rewrite]] }];
+    const original = index.request;
+    t.mock.method(index, "request", async function (type, data) {
+      const result = await original.call(this, type, data);
+      if (type === "matchPaths")
+        lumine.config.set("fuzzy-files.pathCompletion.ignoreBuiltinScopes", true);
+      return result;
+    });
+    assert.deepEqual(await request("// ./asset"), []);
+    assert.equal(rewrite.mock.callCount(), 0);
+  });
+
+  it("discards a late reply when the completion package is unloaded", async (t) => {
+    const index = await prepareMany();
+    const original = index.request;
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.mock.method(index, "request", async function (type, data) {
+      const result = await original.call(this, type, data);
+      if (type === "matchPaths") {
+        entered.resolve(true);
+        await release.promise;
+      }
+      return result;
+    });
+    const pending = request("// ./asset");
+    try {
+      assert.equal(await Promise.race([entered.promise, pending.then(() => false)]), true);
+      await lumine.packages.deactivatePackage("fuzzy-files");
+      assert.deepEqual(await pending, []);
+      assert.equal(disposed, 1);
+    } finally {
+      release.resolve();
+    }
+  });
+
   it("publishes a provider without constructing the finder or subscribing", () => {
     assert.equal(main.selectListHost, null);
     assert.equal(lumine.project.observeFilePaths.mock.callCount(), 0);
